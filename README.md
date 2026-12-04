@@ -114,7 +114,7 @@ These are behaviours observed while building and dogfooding Coffee Shop, not fut
 - **Station output is capped.** A Shot's log is bounded and rotated once, so a Station that prints without end keeps only its newest output.
 - **A Pull commits only after its Taste passes.** A Taste that cannot run, or that exits non-zero, reports `taste_failed` and leaves the worktree unchanged.
 - **Blend needs 2 to 20 commits.** A single Pull is fast-forwarded instead; `pr --blend` refuses one commit.
-- **Measurement is partial.** The macOS five-Shot run is recorded in `PLAN.md`; WSL2 and per-Station resource sampling are still open.
+- **WSL2 concurrency guidance.** Three concurrent real-Pi Stations on WSL2 are measured in `PLAN.md` (~256–300 MiB peak RSS per Station tree, ~785–873 MiB combined, ~13 MiB host RSS on a 15 GiB box). Five Slots remain the hard host/machine ceiling.
 
 ## Development
 
