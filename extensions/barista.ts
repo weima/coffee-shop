@@ -64,6 +64,10 @@ const CancelSchema = Type.Object({
 	shot_id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 }, { additionalProperties: false });
 
+const TraySchema = Type.Object({
+	request_id: Type.String({ minLength: 1, maxLength: 64 }),
+}, { additionalProperties: false });
+
 export default function coffeeShopBarista(pi: ExtensionAPI): void {
 	let context: ExtensionContext | undefined;
 	let child: ChildProcess | undefined;
@@ -82,15 +86,35 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 		if (context?.hasUI) context.ui.setStatus(STATUS_KEY, text);
 	}
 
-	function wakeBarista(content: string, details: Record<string, unknown>): void {
+	async function readTray(requestId: string): Promise<string | undefined> {
+		if (!existsSync(CS_BIN)) return undefined;
 		try {
-			pi.sendMessage(
-				{ customType: "coffee-shop", content, display: true, details },
-				{ triggerTurn: true, deliverAs: "followUp" },
-			);
-		} catch (error) {
-			notify(`could not wake Barista: ${asError(error).message}`, "warning");
+			const { stdout } = await execFileAsync(CS_BIN, ["tray", requestId], { cwd: ROOT, timeout: CLI_TIMEOUT_MS });
+			const trimmed = stdout.trim();
+			return trimmed || undefined;
+		} catch {
+			return undefined;
 		}
+	}
+
+	function wakeBarista(content: string, details: Record<string, unknown>, trayRequestId?: string): void {
+		const send = (finalContent: string) => {
+			try {
+				pi.sendMessage(
+					{ customType: "coffee-shop", content: finalContent, display: true, details },
+					{ triggerTurn: true, deliverAs: "followUp" },
+				);
+			} catch (error) {
+				notify(`could not wake Barista: ${asError(error).message}`, "warning");
+			}
+		};
+		if (!trayRequestId) {
+			send(content);
+			return;
+		}
+		void readTray(trayRequestId).then((tray) => {
+			send(tray ? `${content}\n\n${tray}` : content);
+		});
 	}
 
 	function writeLine(message: unknown): void {
@@ -129,7 +153,7 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 		const reaction = tracker.handleEvent(event);
 		if (reaction.updateFooter) setFooter(reaction.footer);
 		if (reaction.notify) notify(reaction.notify.message, reaction.notify.severity);
-		if (reaction.wake) wakeBarista(reaction.wake.content, reaction.wake.details);
+		if (reaction.wake) wakeBarista(reaction.wake.content, reaction.wake.details, reaction.wake.allFinished ? reaction.wake.requestId : undefined);
 	}
 
 	function ensureHost(): Promise<void> {
@@ -385,6 +409,23 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 			} catch (error) {
 				return toolError(asError(error).message);
 			}
+		},
+	});
+
+	pi.registerTool({
+		name: "coffee_shop_tray",
+		label: "Coffee Shop Tray",
+		description: "Render the durable Tray review packet (outcomes, commits, Taste proof, usage, peak RSS, and next PR/Blend/cleanup commands) for a request.",
+		parameters: TraySchema,
+		async execute(_toolCallId, params) {
+			const err = validateId(params.request_id, "request_id");
+			if (err) return toolError(err);
+			const tray = await readTray(params.request_id);
+			if (!tray) return toolError(`no durable Tray available for ${params.request_id}`);
+			return {
+				content: [{ type: "text", text: tray }],
+				details: { request_id: params.request_id },
+			};
 		},
 	});
 }

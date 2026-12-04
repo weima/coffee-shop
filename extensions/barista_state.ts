@@ -37,6 +37,8 @@ export interface TrackedDispatch {
 export interface WakeMessage {
 	content: string;
 	details: Record<string, unknown>;
+	requestId?: string;
+	allFinished?: boolean;
 }
 
 export interface EventReaction {
@@ -137,6 +139,15 @@ export class BaristaTracker {
 			}
 		}
 		return lines.join("\n");
+	}
+
+	private isDispatchFinished(requestId: string): boolean {
+		const dispatch = this.dispatches.get(requestId);
+		if (!dispatch || dispatch.shots.size === 0) return false;
+		for (const shot of dispatch.shots.values()) {
+			if (!shot.terminal) return false;
+		}
+		return true;
 	}
 
 	private dispatchProgressLine(requestId: string): string {
@@ -282,6 +293,8 @@ export class BaristaTracker {
 						...(progress ? [progress] : []),
 					].join("\n"),
 					details: { event: "session_failed", request_id: requestId, shot_id: shotId, reason: shot.description },
+					requestId,
+					allFinished: this.isDispatchFinished(requestId),
 				},
 				updateFooter: true,
 				footer: this.footerText(),
@@ -338,6 +351,8 @@ export class BaristaTracker {
 							description: event.description,
 							usage: shot.usage,
 						},
+						requestId,
+						allFinished: this.isDispatchFinished(requestId),
 					},
 					updateFooter: true,
 					footer: this.footerText(),

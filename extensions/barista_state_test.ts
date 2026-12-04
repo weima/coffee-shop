@@ -89,6 +89,7 @@ test("pulled wakes Barista with usage and clears footer when all shots finish", 
 	assert.ok(pulledA.wake.content.includes("Commit: abc1234"));
 	assert.ok(pulledA.wake.content.includes("Usage: input=100 output=50 cost=0.0010"));
 	assert.ok(pulledA.wake.content.includes("1/2 Shots finished (1 still live)"));
+	assert.equal(pulledA.wake.allFinished, false);
 	assert.equal(pulledA.footer, "coffee-shop: 1 live (b:active)");
 
 	const pulledB = tracker.handleEvent({
@@ -101,6 +102,8 @@ test("pulled wakes Barista with usage and clears footer when all shots finish", 
 	assert.ok(pulledB.wake);
 	assert.ok(pulledB.wake.content.includes("Outcome: taste_failed"));
 	assert.ok(pulledB.wake.content.includes("all 2 Shots finished"));
+	assert.equal(pulledB.wake.allFinished, true);
+	assert.equal(pulledB.wake.requestId, "req-3");
 	assert.equal(pulledB.footer, undefined);
 });
 

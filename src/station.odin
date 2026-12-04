@@ -522,7 +522,8 @@ station_pull_passed :: proc(sender: ^Activity_Sender, brew_id, station_id, taste
 	if len(changes) == 0 {
 		description := "Taste passed with no changes"
 		if retries > 0 {
-			description = fmt.tprintf("Taste passed with no changes after %d retry", retries)
+			unit := "retry" if retries == 1 else "retries"
+			description = fmt.tprintf("Taste passed with no changes after %d %s", retries, unit)
 		}
 		station_report(sender, brew_id, station_id, "taste_passed", description)
 		return 0
@@ -656,7 +657,8 @@ station_report_pulled :: proc(sender: ^Activity_Sender, brew_id, station_id, bas
 	}
 	taste_result := fmt.tprintf("Taste passed (exit 0): %s", taste)
 	if retries > 0 {
-		taste_result = fmt.tprintf("Taste passed (exit 0, after %d retry): %s", retries, taste)
+		unit := "retry" if retries == 1 else "retries"
+		taste_result = fmt.tprintf("Taste passed (exit 0, after %d %s): %s", retries, unit, taste)
 	}
 	description := fmt.tprintf("Commit: %s\nBranch: %s\n%s\nAdditional verification: no additional verification run\nChanged paths:\n%s", commit, branch, taste_result, paths)
 	station_report(sender, brew_id, station_id, "pulled", description)
@@ -975,7 +977,7 @@ station_relay_replies :: proc(data: rawptr) {
 			sync.atomic_store(relay.reader_done, true)
 		}
 	}
-	defer if relay.taste_retries == 0 || relay.taste == "" {
+	defer if relay.taste_retries == 0 || relay.taste == "" || sync.atomic_load(&relay.cancelled) || sync.atomic_load(&station_cancel_requested) {
 		station_relay_close_agent(relay)
 	}
 

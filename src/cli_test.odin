@@ -126,6 +126,16 @@ test_station_taste_retries_requires_valid_taste_and_range :: proc(t: ^testing.T)
 }
 
 @(test)
+test_parse_tray_command :: proc(t: ^testing.T) {
+	parsed, err := parse_args({"tray", "req-42"})
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, parsed.kind, Command_Kind.Tray)
+	testing.expect_value(t, parsed.brew_id, "req-42")
+	_, missing := parse_args({"tray"})
+	testing.expect(t, missing != "", "tray requires a request ID")
+}
+
+@(test)
 test_run_host_go_reports_a_missing_csd_and_exits_one :: proc(t: ^testing.T) {
 	testing.expect(t, run_host_go("", "/nowhere") == 1)
 	testing.expect(t, strings.contains(GO_HOST_MISSING, "CS_CSD"))

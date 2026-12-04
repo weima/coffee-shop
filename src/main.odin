@@ -32,6 +32,9 @@ run_cli :: proc(args: []string) -> int {
 	if command.kind == .Status {
 		return run_status(command.brew_id, command.stations)
 	}
+	if command.kind == .Tray {
+		return run_tray(command.brew_id)
+	}
 	if command.kind == .Log {
 		return run_log(command.brew_id, command.shot_id, command.tail, command.dump)
 	}

@@ -15,6 +15,7 @@ Command_Kind :: enum {
 	Prepare,
 	Release,
 	Blend,
+	Tray,
 }
 
 Command :: struct {
@@ -118,6 +119,7 @@ USAGE :: `Coffee Shop - local Pi Workers for isolated repository changes
 Usage:
   coffee-shop status <request-id>
   coffee-shop status --stations
+  coffee-shop tray <request-id>
   coffee-shop log <request-id> <shot-id> [--tail <n> | --cat]
   coffee-shop reply <request-id> <shot-id> <text> [--print]
   coffee-shop pr <run-id> <shot-id> [--branch <name>] [--blend --message <text>]
@@ -208,6 +210,12 @@ parse_args :: proc(args: []string) -> (command: Command, err: string) {
 		}
 
 		return Command{kind = .Status, brew_id = options.request_id}, ""
+	case "tray":
+		options: Request_ID_Arguments
+		if flags.parse(&options, args[1:], .Unix) != nil {
+			return Command{kind = .Help}, "expected exactly one host request ID"
+		}
+		return Command{kind = .Tray, brew_id = options.request_id}, ""
 	case:
 		return Command{kind = .Help}, "unknown command"
 	}
