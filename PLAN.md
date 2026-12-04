@@ -675,7 +675,7 @@ Deliver in order: safe launch before controlled-run changes, then verified-resul
 | Safe launch | Done | Preflight checks Git worktree/HEAD, bounded 5s Pi route listing, <=64-char deterministic branch names, existing-branch collision without destructive cleanup, and ignored-only `node_modules` linking. Covered by Go race tests and Odin seam tests. |
 | Controlled run | Done | Queued (10m) / starting (2m) / active (35m) deadlines, 3s `station_update` polling, `needs_input_alert` and `cancelled` relay in Barista, aligned `status --stations` phases, SIGPIPE-safe Station spooling, and terminal-state preservation across host restart are implemented and verified. Safe WSL2 concurrency (3 concurrent real Pi Stations) is measured below. |
 | Verified result | Done | All 7 outcomes (`pulled`, `taste_passed` no-op, `taste_failed`, `agent_exited`, `incomplete` without Taste, `cancelled`, `needs_input` + `coffee-shop reply`) plus SIGKILL host recovery and branch collision passed end-to-end on WSL2. |
-| WSL2 dogfood | Nearly done | 3× clean-root concurrent real-Pi runs (3 Stations each, 9/9 `pulled`), all 7 outcome checks, host-kill spool recovery, and full `just test` passed. Remaining manual gate: one interactive `just barista` UI approval smoke run. |
+| WSL2 dogfood | Done | 3× clean-root concurrent real-Pi runs (3 Stations each, 9/9 `pulled`), all 7 outcome checks, host-kill spool recovery, interactive Barista extension smoke run (approval dialog, 3s `active` updates, `status --stations`, `log`, `pulled`, clean shutdown), and full `just test` passed. |
 
 ### WSL2 repeat-run evidence (2026-11-06)
 
@@ -712,6 +712,9 @@ Machine: WSL2 kernel `6.18.58.1-microsoft-standard-WSL2`, 16 CPUs, 15 GiB RAM (9
 | 3 | `v07-conc3-r3-1796398252` | 18.8 s | 12.4 MiB | 263.6 / 262.9 / 260.3 (1 child, 34 FDs) | 786.7 MiB | 3/3 `pulled` | 10 | `/tmp/coffee-shop-v07-conc3-run3-yYbT6l/state` |
 
 **Concurrency decision:** Three concurrent real-Pi Stations stay under ~875 MiB total RSS (~5.8% of 15 GiB WSL2 RAM) with zero failures across 3/3 clean-root runs and responsive host behavior; 3 is the documented safe initial WSL2 concurrency, with `SlotCapacity = 5` retained as the hard host/machine ceiling. The unattributed 16 GB incident did not reproduce under single- or 3-Station real-Pi load.
+3. **Interactive Barista smoke check** (`pi --mode rpc -e extensions/barista.ts`, disposable state root `/tmp/coffee-shop-v07-barista-smoke-4ce9OB/state`):
+   - Barista invoked `coffee_shop_dispatch`, triggered the `Approve Coffee Shop dispatch?` confirmation UI, spawned a fresh `just host-go`, dispatched `barista_f9e7905876b74ba885cd5ef505556c34` / `changelog-smoke`, emitted 5 live 3s `active` notifications while `coffee-shop status --stations` reported `phase=active`, committed `cdaa516` on `cs-host-barista_f9e7905876b74ba885cd5ef505556c34-changelog-smoke` after passing Taste, served durable output via `coffee-shop log`, and stopped the host cleanly on `session_shutdown` (`status --stations` → `no host running`).
+   - This smoke check also caught and fixed a real post-shutdown `SIGSEGV` in `src/support.odin:file_lock_release` (infinite self-recursion instead of unlocking + closing `host.lock`).
 
 ### Work
 
