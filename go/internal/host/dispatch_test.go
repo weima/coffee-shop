@@ -47,6 +47,10 @@ func fakeCLI(argv []string) {
 	switch argv[0] {
 	case "prepare":
 		dir := flagValue(argv, "--dir")
+		if len(flagValue(argv, "--branch")) > 64 {
+			fmt.Fprintln(os.Stderr, "branch must be 1 to 64 characters")
+			os.Exit(1)
+		}
 		if dir == "" || os.MkdirAll(dir, 0o700) != nil {
 			os.Exit(1)
 		}
@@ -215,6 +219,38 @@ func fakePi(t *testing.T, available bool) string {
 	return path
 }
 
+func TestStationBranchNameKeepsReadableNamesAndBoundsLongNames(t *testing.T) {
+	if got, want := stationBranchName("req-1", "shot-a"), "cs-host-req-1-shot-a"; got != want {
+		t.Fatalf("short branch = %q, want unchanged readable name %q", got, want)
+	}
+	first := stationBranchName(strings.Repeat("r", 64), strings.Repeat("s", 64))
+	if len(first) > 64 {
+		t.Fatalf("branch length = %d, want <= 64: %q", len(first), first)
+	}
+	if got := stationBranchName(strings.Repeat("r", 64), strings.Repeat("s", 64)); got != first {
+		t.Fatalf("branch generation is not deterministic: %q != %q", got, first)
+	}
+	if got := stationBranchName(strings.Repeat("r", 63)+"a", strings.Repeat("s", 64)); got == first {
+		t.Fatalf("different IDs produced the same long branch %q", got)
+	}
+}
+
+func TestLongStationIDsPassPreflightAndPrepare(t *testing.T) {
+	root, out, stop := dispatchHost(t)
+	defer stop()
+	repo := committedDispatchRepo(t)
+	requestID, shotID := strings.Repeat("r", 64), strings.Repeat("s", 64)
+	d := newDispatcher(root, []string{os.Args[0]}, state.ActivitySocket(root), installedExtension(t, root), "", &writer{out: out, now: fixedClock(), root: root})
+	request := fmt.Sprintf(`{"type":"dispatch","request_id":%q,"repo":%q,"recipe":{"shots":[{"id":%q,"prompt":"do the thing"}]}}`, requestID, repo, shotID)
+
+	d.dispatch(t.Context(), requestID, json.RawMessage(request))
+	waitFor(t, out, `"type":"dispatch_accepted","request_id":"`+requestID+`"`)
+	waitFor(t, out, `"type":"session_started","request_id":"`+requestID+`","shot_id":"`+shotID+`"`)
+	if strings.Contains(out.String(), `"type":"session_failed"`) {
+		t.Fatalf("long IDs should pass preflight and prepare:\n%s", out.String())
+	}
+}
+
 func dispatchRequestJSON(repo string, shots ...string) string {
 	quoted := make([]string, len(shots))
 	for i, shot := range shots {
@@ -283,6 +319,27 @@ func TestDispatchQueuesBeyondCapacityAndStartsOnRelease(t *testing.T) {
 	waitFor(t, out, `"type":"session_started","request_id":"req-1","shot_id":"shot-a"`)
 }
 
+func TestQueuedLongStationIDsPassPrepare(t *testing.T) {
+	root, out, stop := dispatchHost(t)
+	defer stop()
+	repo := committedDispatchRepo(t)
+	requestID, shotID := strings.Repeat("r", 64), strings.Repeat("s", 64)
+	d := newDispatcher(root, []string{os.Args[0]}, state.ActivitySocket(root), installedExtension(t, root), "", &writer{out: out, now: fixedClock(), root: root})
+	for i := 0; i < SlotCapacity; i++ {
+		if !d.slots.acquire("busy", fmt.Sprintf("shot-%d", i)) {
+			t.Fatalf("filling slot %d should succeed", i)
+		}
+	}
+	request := fmt.Sprintf(`{"type":"dispatch","request_id":%q,"repo":%q,"recipe":{"shots":[{"id":%q,"prompt":"queued work"}]}}`, requestID, repo, shotID)
+	d.dispatch(t.Context(), requestID, json.RawMessage(request))
+	waitFor(t, out, `"type":"dispatch_queued","request_id":"`+requestID+`"`)
+	d.release("busy", "shot-0")
+	waitFor(t, out, `"type":"session_started","request_id":"`+requestID+`","shot_id":"`+shotID+`"`)
+	if strings.Contains(out.String(), `"type":"session_failed"`) {
+		t.Fatalf("queued long IDs should pass prepare:\n%s", out.String())
+	}
+}
+
 func TestDispatchPreflightsPiRouteBeforeAcceptingAndStartsWhenAvailable(t *testing.T) {
 	root, out, stop := dispatchHost(t)
 	defer stop()
@@ -294,6 +351,39 @@ func TestDispatchPreflightsPiRouteBeforeAcceptingAndStartsWhenAvailable(t *testi
 	waitFor(t, out, `"type":"session_started","request_id":"req-1","shot_id":"shot-a"`)
 	if !strings.Contains(out.String(), `"type":"dispatch_accepted","request_id":"req-1"`) {
 		t.Fatalf("successful preflight should accept dispatch:\n%s", out.String())
+	}
+}
+
+func TestDispatchTimesOutWhenPiModelListingHangs(t *testing.T) {
+	previous := piModelListTimeout
+	piModelListTimeout = 100 * time.Millisecond
+	defer func() { piModelListTimeout = previous }()
+
+	root, out, stop := dispatchHost(t)
+	defer stop()
+	repo := committedDispatchRepo(t)
+	pi := filepath.Join(t.TempDir(), "hanging-pi")
+	if err := os.WriteFile(pi, []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil {
+		t.Fatalf("write hanging Pi: %v", err)
+	}
+	t.Setenv("CS_AGENT", pi)
+	d := newDispatcher(root, []string{os.Args[0]}, state.ActivitySocket(root), installedExtension(t, root), "", &writer{out: out, now: fixedClock(), root: root})
+
+	started := time.Now()
+	d.dispatch(t.Context(), "req-hang", json.RawMessage(dispatchRequestJSON(repo, "shot-a")))
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("dispatch did not bound Pi model listing (elapsed %s)", elapsed)
+	}
+	const want = "Pi model listing timed out; check the Pi executable and retry this dispatch"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("timeout failure should include actionable reason %q:\n%s", want, out.String())
+	}
+	history, err := os.ReadFile(state.HistoryPath(root, "req-hang"))
+	if err != nil || !strings.Contains(string(history), want) {
+		t.Fatalf("timeout reason should be persisted: %v\n%s", err, history)
+	}
+	if strings.Contains(out.String(), `"type":"session_started"`) {
+		t.Fatalf("a timed-out preflight must not start the Station:\n%s", out.String())
 	}
 }
 

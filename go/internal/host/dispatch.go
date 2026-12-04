@@ -2,6 +2,8 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +36,8 @@ const (
 	ActiveDeadline   = 35 * time.Minute
 	DeadlinePoll     = time.Second
 )
+
+var piModelListTimeout = 5 * time.Second
 
 // ResearchTools is the read-only-plus-scratch allowlist. A research Shot gets no shell.
 const ResearchTools = "read,grep,find,ls,write,codemode"
@@ -217,6 +221,17 @@ func (d *dispatcher) dispatch(ctx context.Context, requestID string, raw json.Ra
 	}
 }
 
+// stationBranchName preserves the readable form when it fits, otherwise bounds it to 64
+// characters while retaining a deterministic digest of both source IDs.
+func stationBranchName(requestID, shotID string) string {
+	branch := fmt.Sprintf("cs-host-%s-%s", requestID, shotID)
+	if len(branch) <= 64 {
+		return branch
+	}
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%d:%s", len(requestID), requestID, len(shotID), shotID)))
+	return branch[:43] + "-" + hex.EncodeToString(digest[:10])
+}
+
 // preflightRepository checks the read-only facts the final prepare seam will rely on.
 func preflightRepository(repo string) string {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -250,12 +265,17 @@ func preflightShot(root, requestID, repo string, shot ShotRequest) string {
 	if i := strings.IndexByte(model, ':'); i >= 0 {
 		model = model[:i]
 	}
-	output, err := exec.Command(binary, "--list-models", provider+"/"+model).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), piModelListTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, binary, "--list-models", provider+"/"+model).Output()
+	if ctx.Err() == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
+		return "Pi model listing timed out; check the Pi executable and retry this dispatch"
+	}
 	if err != nil || !piListsRoute(string(output), provider, model) {
 		return fmt.Sprintf("Pi model route %q is unavailable; choose an installed route from pi --list-models", shot.Model)
 	}
 
-	branch := fmt.Sprintf("cs-host-%s-%s", requestID, shot.ID)
+	branch := stationBranchName(requestID, shot.ID)
 	branchCheck := exec.Command("git", "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	if err := branchCheck.Run(); err == nil {
 		return fmt.Sprintf("generated Station branch %q already exists; use a new request id or inspect the branch without deleting it", branch)
@@ -320,7 +340,7 @@ func (d *dispatcher) startOrQueue(ctx context.Context, requestID, repo string, s
 	}()
 	promptPath := state.PromptPath(d.root, requestID, shot.ID)
 	stationDir := state.StationDir(d.root, requestID, shot.ID)
-	branch := fmt.Sprintf("cs-host-%s-%s", requestID, shot.ID)
+	branch := stationBranchName(requestID, shot.ID)
 
 	stageCtx, cancel := context.WithTimeout(ctx, StartingDeadline)
 	defer cancel()
@@ -565,7 +585,7 @@ func (d *dispatcher) drainQueue() {
 
 		repo := d.repoFor(next.requestID)
 		stageCtx, cancel := context.WithTimeout(context.Background(), StartingDeadline)
-		if err := d.prepare(stageCtx, next.requestID, next.shot, repo, fmt.Sprintf("cs-host-%s-%s", next.requestID, next.shot.ID), state.StationDir(d.root, next.requestID, next.shot.ID), state.PromptPath(d.root, next.requestID, next.shot.ID)); err != nil {
+		if err := d.prepare(stageCtx, next.requestID, next.shot, repo, stationBranchName(next.requestID, next.shot.ID), state.StationDir(d.root, next.requestID, next.shot.ID), state.PromptPath(d.root, next.requestID, next.shot.ID)); err != nil {
 			if errors.Is(stageCtx.Err(), context.DeadlineExceeded) {
 				d.fail(next.requestID, next.shot.ID, "starting phase expired after 2 minutes")
 			} else {
