@@ -39,6 +39,7 @@ const ShotSchema = Type.Object({
 	model: Type.Optional(Type.String({ maxLength: 80 })),
 	kind: Type.Optional(Type.Union([Type.Literal("execute"), Type.Literal("research")])),
 	taste: Type.Optional(Type.String()),
+	taste_retries: Type.Optional(Type.Integer({ minimum: 0, maximum: 2 })),
 	message: Type.Optional(Type.String({ maxLength: 200 })),
 	codemode: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
@@ -228,6 +229,9 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 			if (!isAbsolute(params.repo)) return toolError("repo must be an absolute path");
 			if (params.shots.some((shot) => shot.taste && ((shot.kind ?? "execute") !== "execute" || !shot.message?.trim()))) {
 				return toolError("a Taste requires an execute Shot and a non-empty one-line message");
+			}
+			if (params.shots.some((shot) => (shot.taste_retries ?? 0) > 0 && !shot.taste)) {
+				return toolError("taste_retries requires a Taste");
 			}
 			if (params.shots.some((shot) => shot.message && /[\r\n]/.test(shot.message))) {
 				return toolError("Taste messages must be one line");

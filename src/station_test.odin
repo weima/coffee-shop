@@ -609,7 +609,7 @@ Pull_Run :: struct {
 
 // Runs one execute Station with a Taste and message in a fresh repository with one
 // commit. An empty taste runs the Shot without one, with no Taste flags at all.
-run_station_pull :: proc(t: ^testing.T, root, agent_script, taste, message: string) -> (run: Pull_Run) {
+run_station_pull :: proc(t: ^testing.T, root, agent_script, taste, message: string, retries: int) -> (run: Pull_Run) {
 	repo, _ := filepath.join({root, "beans"}, context.temp_allocator)
 	socket, _ := filepath.join({root, "report.sock"}, context.temp_allocator)
 	agent, _ := filepath.join({root, "agent.sh"}, context.temp_allocator)
@@ -631,9 +631,12 @@ run_station_pull :: proc(t: ^testing.T, root, agent_script, taste, message: stri
 	command := `cd "$1" && "$2" station --kind execute --report "$3" --station shot-a --brew order-1 --prompt "hi" -- sh "$4" </dev/null`
 	if taste != "" {
 		command = `cd "$1" && "$2" station --kind execute --report "$3" --station shot-a --brew order-1 --prompt "hi" --taste "$5" --message "$6" -- sh "$4" </dev/null`
+		if retries > 0 {
+			command = `cd "$1" && "$2" station --kind execute --report "$3" --station shot-a --brew order-1 --prompt "hi" --taste "$5" --message "$6" --taste-retries "$7" -- sh "$4" </dev/null`
+		}
 	}
 	state, stdout, stderr, exec_err := os.process_exec(os.Process_Desc{
-		command = {"sh", "-c", command, "station-pull-test", repo, binary, socket, agent, taste, message},
+		command = {"sh", "-c", command, "station-pull-test", repo, binary, socket, agent, taste, message, fmt.tprintf("%d", retries)},
 	}, context.allocator)
 	defer delete(stdout)
 	defer delete(stderr)
@@ -685,7 +688,7 @@ test_pull_with_passing_taste_commits_with_message :: proc(t: ^testing.T) {
 	defer os.remove_all(root)
 	defer delete(root)
 
-	run := run_station_pull(t, root, FAKE_WRITING_AGENT, "true", "Add the change")
+	run := run_station_pull(t, root, FAKE_WRITING_AGENT, "true", "Add the change", 0)
 	defer delete(run.kind)
 	defer delete(run.description)
 	testing.expect_value(t, run.exit_code, 0)
@@ -710,6 +713,54 @@ test_pull_with_passing_taste_commits_with_message :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_pull_taste_retry_recovers_on_second_attempt :: proc(t: ^testing.T) {
+	root, make_err := os.make_directory_temp(TEMP_DIR, "coffee-shop-pull-retry-pass-*", context.allocator)
+	testing.expect_value(t, make_err, os.Error(nil))
+	if make_err != nil {
+		return
+	}
+	defer os.remove_all(root)
+	defer delete(root)
+
+	taste := `if [ "$(cat retry_turn)" -ge 2 ]; then exit 0; fi; echo first-attempt-failure >&2; exit 1`
+	run := run_station_pull(t, root, FAKE_TASTE_RETRY_AGENT, taste, "Add the change", 1)
+	defer delete(run.kind)
+	defer delete(run.description)
+	testing.expect_value(t, run.exit_code, 0)
+	testing.expect_value(t, run.kind, "pulled")
+	testing.expect(t, strings.contains(run.description, "Taste passed (exit 0, after 1 retry)"), run.description)
+
+	repo, _ := filepath.join({root, "beans"}, context.temp_allocator)
+	count := pull_git(t, repo, "rev-list", "--count", "HEAD")
+	defer delete(count)
+	testing.expect_value(t, strings.trim_space(count), "2")
+}
+
+@(test)
+test_pull_taste_retry_exhaustion_reports_taste_failed :: proc(t: ^testing.T) {
+	root, make_err := os.make_directory_temp(TEMP_DIR, "coffee-shop-pull-retry-fail-*", context.allocator)
+	testing.expect_value(t, make_err, os.Error(nil))
+	if make_err != nil {
+		return
+	}
+	defer os.remove_all(root)
+	defer delete(root)
+
+	run := run_station_pull(t, root, FAKE_TASTE_RETRY_AGENT, `echo bounded-failure-tail >&2; exit 7`, "Add the change", 1)
+	defer delete(run.kind)
+	defer delete(run.description)
+	testing.expect_value(t, run.exit_code, 1)
+	testing.expect_value(t, run.kind, "taste_failed")
+	testing.expect_value(t, run.description, "Taste failed after retries; changes remain in the Station worktree")
+
+	repo, _ := filepath.join({root, "beans"}, context.temp_allocator)
+	count := pull_git(t, repo, "rev-list", "--count", "HEAD")
+	defer delete(count)
+	testing.expect_value(t, strings.trim_space(count), "1")
+	testing.expect(t, os.is_file(fmt.tprintf("%s/changed.txt", repo)), "failed Pull changes remain in the worktree")
+}
+
+@(test)
 test_pull_with_failing_taste_sends_taste_failed_and_makes_no_commit :: proc(t: ^testing.T) {
 	root, make_err := os.make_directory_temp(TEMP_DIR, "coffee-shop-pull-fail-*", context.allocator)
 	testing.expect_value(t, make_err, os.Error(nil))
@@ -719,7 +770,7 @@ test_pull_with_failing_taste_sends_taste_failed_and_makes_no_commit :: proc(t: ^
 	defer os.remove_all(root)
 	defer delete(root)
 
-	run := run_station_pull(t, root, FAKE_WRITING_AGENT, "false", "Add the change")
+	run := run_station_pull(t, root, FAKE_WRITING_AGENT, "false", "Add the change", 0)
 	defer delete(run.kind)
 	defer delete(run.description)
 	testing.expect_value(t, run.exit_code, 1)
@@ -743,7 +794,7 @@ test_pull_with_passing_taste_and_no_changes_sends_taste_passed :: proc(t: ^testi
 	defer os.remove_all(root)
 	defer delete(root)
 
-	run := run_station_pull(t, root, FAKE_SILENT_AGENT, "true", "Add the change")
+	run := run_station_pull(t, root, FAKE_SILENT_AGENT, "true", "Add the change", 0)
 	defer delete(run.kind)
 	defer delete(run.description)
 	testing.expect_value(t, run.exit_code, 0)
@@ -766,7 +817,7 @@ test_execute_without_taste_reports_unverified_and_makes_no_commit :: proc(t: ^te
 	defer os.remove_all(root)
 	defer delete(root)
 
-	run := run_station_pull(t, root, FAKE_WRITING_AGENT, "", "")
+	run := run_station_pull(t, root, FAKE_WRITING_AGENT, "", "", 0)
 	defer delete(run.kind)
 	defer delete(run.description)
 	testing.expect_value(t, run.exit_code, 1)
@@ -812,6 +863,19 @@ while IFS= read -r line; do
   case "$line" in
   *get_session_stats*) continue ;;
   esac
+  printf 'changed\n' > changed.txt
+  printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}]}'
+done
+`
+
+FAKE_TASTE_RETRY_AGENT :: `#!/bin/sh
+turn=0
+while IFS= read -r line; do
+  case "$line" in
+  *get_session_stats*) continue ;;
+  esac
+  turn=$((turn + 1))
+  printf '%s\n' "$turn" > retry_turn
   printf 'changed\n' > changed.txt
   printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}]}'
 done
@@ -1359,7 +1423,7 @@ test_pull_runs_taste_on_agent_commit :: proc(t: ^testing.T) {
 		defer os.remove_all(root)
 		defer delete(root)
 
-		run := run_station_pull(t, root, FAKE_COMMITTING_AGENT, taste, "Add the change")
+		run := run_station_pull(t, root, FAKE_COMMITTING_AGENT, taste, "Add the change", 0)
 		defer delete(run.kind)
 		defer delete(run.description)
 		if taste == "true" {

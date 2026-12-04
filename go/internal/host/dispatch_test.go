@@ -453,6 +453,10 @@ func TestDispatchRejectsInvalidRequestsBeforeAnyWork(t *testing.T) {
 		{"bad kind", `{"repo":"/tmp/beans","recipe":{"shots":[{"id":"a","prompt":"p","kind":"write"}]}}`, `"shot kind must be execute or research"`},
 		{"taste on research", `{"repo":"/tmp/beans","recipe":{"shots":[{"id":"a","prompt":"p","kind":"research","taste":"true","message":"m"}]}}`, `"shot taste needs an execute kind"`},
 		{"taste without message", `{"repo":"/tmp/beans","recipe":{"shots":[{"id":"a","prompt":"p","taste":"true"}]}}`, `"shot message is required with a taste`},
+		{"negative taste retries", `{"repo":"/tmp/beans","recipe":{"shots":[{"id":"a","prompt":"p","taste_retries":-1}]}}`, `"taste_retries must be between 0 and 2"`},
+		{"too many taste retries", `{"repo":"/tmp/beans","recipe":{"shots":[{"id":"a","prompt":"p","taste_retries":3}]}}`, `"taste_retries must be between 0 and 2"`},
+		{"taste retries without taste", `{"repo":"/tmp/beans","recipe":{"shots":[{"id":"a","prompt":"p","taste_retries":1}]}}`, `"taste_retries needs a Taste`},
+		{"taste retries on research", `{"repo":"/tmp/beans","recipe":{"shots":[{"id":"a","prompt":"p","kind":"research","taste":"true","message":"m","taste_retries":1}]}}`, `"taste_retries needs a Taste on an execute Shot"`},
 	}
 	for _, c := range cases {
 		d.dispatch(t.Context(), "req-"+c.name, json.RawMessage(c.request))
@@ -469,7 +473,7 @@ func TestDispatchRejectsInvalidRequestsBeforeAnyWork(t *testing.T) {
 // quote stays one argument.
 func TestStationArgvNeedsNoQuoting(t *testing.T) {
 	d := newDispatcher("/state", []string{"coffee-shop"}, "/state/host/activity.sock", "/state/host/extensions/coffee-shop.ts", "", &writer{})
-	shot := ShotRequest{ID: "shot-a", Model: DefaultStationModel, Kind: ShotExecute, Codemode: true}
+	shot := ShotRequest{ID: "shot-a", Model: DefaultStationModel, Kind: ShotExecute, Taste: "go test ./...", Message: "Add tests", TasteRetries: 2, Codemode: true}
 	argv := d.stationArgv("req-1", shot, `/state/host/req-1/prompts/shot a.md`)
 
 	joined := strings.Join(argv, "\x00")
@@ -477,6 +481,8 @@ func TestStationArgvNeedsNoQuoting(t *testing.T) {
 		"station\x00--kind\x00execute",
 		"--report\x00/state/host/activity.sock",
 		"--prompt-file\x00/state/host/req-1/prompts/shot a.md",
+		"--taste-retries\x002",
+		"--taste\x00go test ./...\x00--message\x00Add tests",
 		"--\x00pi\x00--mode\x00rpc",
 		"--tools\x00+codemode",
 		"--model\x00openai-codex/gpt-6-luna",

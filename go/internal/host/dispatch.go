@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,13 +45,14 @@ const ResearchTools = "read,grep,find,ls,write,codemode"
 
 // ShotRequest is one Shot from a dispatch request.
 type ShotRequest struct {
-	ID       string
-	Prompt   string
-	Model    string
-	Kind     string
-	Taste    string
-	Message  string
-	Codemode bool
+	ID           string
+	Prompt       string
+	Model        string
+	Kind         string
+	Taste        string
+	TasteRetries int
+	Message      string
+	Codemode     bool
 	// std is not part of the wire request; it is the request's parsing state.
 }
 
@@ -121,13 +123,14 @@ type dispatchRequest struct {
 	Repo   string `json:"repo"`
 	Recipe struct {
 		Shots []struct {
-			ID       string `json:"id"`
-			Prompt   string `json:"prompt"`
-			Model    string `json:"model"`
-			Kind     string `json:"kind"`
-			Taste    string `json:"taste"`
-			Message  string `json:"message"`
-			Codemode *bool  `json:"codemode"`
+			ID           string `json:"id"`
+			Prompt       string `json:"prompt"`
+			Model        string `json:"model"`
+			Kind         string `json:"kind"`
+			Taste        string `json:"taste"`
+			TasteRetries int    `json:"taste_retries"`
+			Message      string `json:"message"`
+			Codemode     *bool  `json:"codemode"`
 		} `json:"shots"`
 	} `json:"recipe"`
 }
@@ -170,6 +173,14 @@ func (d *dispatcher) dispatch(ctx context.Context, requestID string, raw json.Ra
 			d.w.emit(proto.Event{Type: "error", RequestID: requestID, ShotID: shot.ID, Reason: "shot kind must be execute or research"})
 			return
 		}
+		if shot.TasteRetries < 0 || shot.TasteRetries > 2 {
+			d.w.emit(proto.Event{Type: "error", RequestID: requestID, ShotID: shot.ID, Reason: "taste_retries must be between 0 and 2"})
+			return
+		}
+		if shot.TasteRetries > 0 && (shot.Taste == "" || kind != ShotExecute) {
+			d.w.emit(proto.Event{Type: "error", RequestID: requestID, ShotID: shot.ID, Reason: "taste_retries needs a Taste on an execute Shot"})
+			return
+		}
 		if shot.Taste != "" {
 			if kind != ShotExecute {
 				d.w.emit(proto.Event{Type: "error", RequestID: requestID, ShotID: shot.ID, Reason: "shot taste needs an execute kind"})
@@ -192,7 +203,7 @@ func (d *dispatcher) dispatch(ctx context.Context, requestID string, raw json.Ra
 		if shot.Codemode != nil {
 			codemode = *shot.Codemode
 		}
-		shots = append(shots, ShotRequest{ID: shot.ID, Prompt: shot.Prompt, Model: model, Kind: kind, Taste: shot.Taste, Message: shot.Message, Codemode: codemode})
+		shots = append(shots, ShotRequest{ID: shot.ID, Prompt: shot.Prompt, Model: model, Kind: kind, Taste: shot.Taste, TasteRetries: shot.TasteRetries, Message: shot.Message, Codemode: codemode})
 	}
 
 	failures := make(map[string]string)
@@ -454,6 +465,9 @@ func (d *dispatcher) stationArgv(requestID string, shot ShotRequest, promptPath 
 	)
 	if shot.Taste != "" {
 		argv = append(argv, "--taste", shot.Taste, "--message", shot.Message)
+	}
+	if shot.TasteRetries > 0 {
+		argv = append(argv, "--taste-retries", strconv.Itoa(shot.TasteRetries))
 	}
 	if !shot.Codemode {
 		argv = append(argv, "--codemode", "false")
