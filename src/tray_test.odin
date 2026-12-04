@@ -59,3 +59,17 @@ test_tray_suggests_blend_for_multiple_pulls :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect(t, strings.contains(text, `coffee-shop pr req-2 --blend --message "Combine 2 pulled Shots"`), text)
 }
+
+@(test)
+test_tray_shows_agent_exited_for_finished_cupping_shot :: proc(t: ^testing.T) {
+	root := tray_test_root(t, "req-3",
+		`{"type":"session_started","request_id":"req-3","shot_id":"cup"}`+"\n"+
+		`{"type":"station_report","request_id":"req-3","shot_id":"cup","kind":"turn_done","description":"Review findings"}`+"\n"+
+		`{"type":"station_report","request_id":"req-3","shot_id":"cup","kind":"agent_exited","description":"Agent exited"}`+"\n")
+	defer os.remove_all(root)
+	defer delete(root)
+	text, ok := format_tray(root, "req-3", context.allocator)
+	defer delete(text)
+	testing.expect(t, ok)
+	testing.expect(t, strings.contains(text, "## cup — agent_exited"), text)
+}

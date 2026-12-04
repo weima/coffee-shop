@@ -102,8 +102,10 @@ format_tray :: proc(state_root, request_id: string, allocator := context.allocat
 				shot.phase, shot.terminal = event.kind, true
 			case "cancelled", "stale", "needs_input":
 				if !shot.terminal { shot.phase = event.kind }
-			case "turn_done", "agent_exited", "process_gone":
+			case "turn_done":
 				if !shot.terminal { shot.phase = "active" }
+			case "agent_exited", "process_gone":
+				if !shot.terminal { shot.phase = event.kind }
 			}
 		}
 	}
