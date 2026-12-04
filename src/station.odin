@@ -282,6 +282,11 @@ Shot_Options :: struct {
 }
 
 run_station :: proc(report_path, station_id, brew_id, prompt, prompt_file, shot_kind, taste, message: string, options: Shot_Options, agent: []string) -> int {
+	// Ignore SIGPIPE so a crashed host (closed log pipe or activity socket) cannot
+	// kill a live Station before it finishes Taste, commits, and writes its spool report.
+	// Install SIGTERM before spawning the agent so a fast cancel can never hit the default handler.
+	_ = posix.signal(.SIGPIPE, transmute(proc "c" (posix.Signal))(posix.SIG_IGN))
+	station_install_sigterm()
 	// The pid keeps two Stations with the same id (across Brews) off the same file.
 	_ = spans_init(fmt.tprintf("%s.%d", station_id, posix.getpid()))
 	defer spans_close()
@@ -367,7 +372,6 @@ run_station :: proc(report_path, station_id, brew_id, prompt, prompt_file, shot_
 		station_close_file(&agent_out_read)
 		return 1
 	}
-	station_install_sigterm()
 	station_turn_started(relay)
 	if !station_write_prompt(agent_in_write, first_prompt, "") {
 		write_error("could not send the first prompt to the agent")

@@ -31,15 +31,20 @@ test_history_live_stations :: proc(t: ^testing.T) {
 {"type":"session_started","request_id":"req-1","shot_id":"a","pane_id":"p"}
 {"type":"session_started","request_id":"req-1","shot_id":"b"}
 {"type":"session_started","request_id":"req-1","shot_id":"stale"}
+{"type":"session_started","request_id":"req-1","shot_id":"live"}
+{"type":"session_started","request_id":"req-1","shot_id":"cancelling"}
 {"type":"station_report","request_id":"req-1","shot_id":"active","kind":"turn_done"}
 {"type":"stale_warning","request_id":"req-1","shot_id":"stale","reason":"10 minutes without progress"}
 {"type":"station_update","request_id":"req-1","shot_id":"stale","kind":"running"}
+{"type":"station_update","request_id":"req-1","shot_id":"live","kind":"running"}
+{"type":"cancelled","request_id":"req-1","shot_id":"cancelling"}
+{"type":"station_update","request_id":"req-1","shot_id":"cancelling","kind":"running"}
 {"type":"station_report","request_id":"req-1","shot_id":"a","kind":"needs_input"}
 {"type":"station_report","request_id":"req-1","shot_id":"b","kind":"agent_exited"}
 `
 	_ = os.write_entire_file(fmt.tprintf("%s/history.ndjson", dir), history)
 	live := history_live_stations(root, "req-1")
-	testing.expect_value(t, len(live), 5)
+	testing.expect_value(t, len(live), 7)
 	testing.expect_value(t, live[0].shot_id, "queued")
 	testing.expect_value(t, live[0].phase, "queued")
 	testing.expect_value(t, live[1].shot_id, "starting")
@@ -50,6 +55,10 @@ test_history_live_stations :: proc(t: ^testing.T) {
 	testing.expect_value(t, live[3].phase, "needs_input")
 	testing.expect_value(t, live[4].shot_id, "stale")
 	testing.expect_value(t, live[4].phase, "stale")
+	testing.expect_value(t, live[5].shot_id, "live")
+	testing.expect_value(t, live[5].phase, "active")
+	testing.expect_value(t, live[6].shot_id, "cancelling")
+	testing.expect_value(t, live[6].phase, "cancelling")
 }
 
 @(test)

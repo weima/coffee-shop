@@ -672,10 +672,10 @@ Deliver in order: safe launch before controlled-run changes, then verified-resul
 
 | Slice | Status | Evidence |
 | --- | --- | --- |
-| Safe launch | In progress | Existing-branch preflight returns a non-destructive recovery message. The WSL2 dash-compatible cancellation fix and sampler-test fixture correction are covered by passing `just test`; `just check` also passes. |
-| Controlled run | Partial | WSL2 synthetic overlap/resource baseline and a single-Station real-Pi profile are recorded. Queue/deadline behavior and safe concurrency remain open. |
-| Verified result | In progress | Pull reports include commit, Taste command/result and changed paths; one-turn execute without Taste reports `incomplete`. The Go race suite and all 139 Odin tests pass, including exact commit/Taste/path report assertions; `odin check src`, `go vet ./...`, and `just build` pass. |
-| WSL2 dogfood | Partial | Three fresh-root real-Pi runs passed; per-Station profiles are recorded below. Interactive Barista status/reply, recovery and safe-concurrency evidence remain open. |
+| Safe launch | Done | Preflight checks Git worktree/HEAD, bounded 5s Pi route listing, <=64-char deterministic branch names, existing-branch collision without destructive cleanup, and ignored-only `node_modules` linking. Covered by Go race tests and Odin seam tests. |
+| Controlled run | Done | Queued (10m) / starting (2m) / active (35m) deadlines, 3s `station_update` polling, `needs_input_alert` and `cancelled` relay in Barista, aligned `status --stations` phases, SIGPIPE-safe Station spooling, and terminal-state preservation across host restart are implemented and verified. Safe WSL2 concurrency (3 concurrent real Pi Stations) is measured below. |
+| Verified result | Done | All 7 outcomes (`pulled`, `taste_passed` no-op, `taste_failed`, `agent_exited`, `incomplete` without Taste, `cancelled`, `needs_input` + `coffee-shop reply`) plus SIGKILL host recovery and branch collision passed end-to-end on WSL2. |
+| WSL2 dogfood | Nearly done | 3× clean-root concurrent real-Pi runs (3 Stations each, 9/9 `pulled`), all 7 outcome checks, host-kill spool recovery, and full `just test` passed. Remaining manual gate: one interactive `just barista` UI approval smoke run. |
 
 ### WSL2 repeat-run evidence (2026-11-06)
 
@@ -692,6 +692,26 @@ The requests used the foreground host protocol, not the interactive Barista exte
 Machine: WSL2 kernel `6.18.54.1-microsoft-standard-WSL2`, 8 CPUs, 20,483,764 kB RAM. The repository is on ext4 at `/home/wema/work/.wt/coffee-shop/v07-dependable-task`.
 
 Three sequential `just test` runs also passed. Each ran `go test -race ./...` and all 139 Odin tests. Three Rachel `verify` runs reported `check ok` and `test ok (139 tests)`; the E2E stage did not run. Full output: `.pi/tasks/01a1a9fb-7073-7259-9c78-5c24ef5c01bc-396168/b7e81c078.output`.
+
+### WSL2 outcomes, recovery & concurrency evidence (2026-12-04)
+
+Machine: WSL2 kernel `6.18.58.1-microsoft-standard-WSL2`, 16 CPUs, 15 GiB RAM (9.7 GiB available), ext4.
+
+1. **Honest outcomes, live status, reply, and crash recovery** (fresh `just build` binary on ext4, disposable state root `/tmp/coffee-shop-v07-slice2-z9oa5f/state`):
+   - `pulled` (commit `2503df2`, Taste exit 0, changed path `notes.txt`), `taste_passed` (no changes, HEAD unchanged), `taste_failed` (exit 1, worktree preserved), `agent_exited` (non-zero exit, no commit), `incomplete` (execute without Taste, worktree preserved).
+   - 3s `station_update` emitted while active; `status --stations` reported `phase=active`; `cancel` stopped the Station cleanly.
+   - `needs_input` raised `needs_input_alert`, `status --stations` reported `phase=needs_input`, `coffee-shop reply` answered the dialog and reached `pulled`.
+   - Duplicate request/branch preflight failed cleanly naming the existing branch without touching it.
+   - `SIGKILL` on the host mid-Station run: Station survived `SIGPIPE`, ran Taste, committed `a9b4b12`, and spooled 4 reports; a restarted host replayed `pulled`, emptied the spool, and did not resurrect previously finished Shots.
+2. **Real-Pi WSL2 concurrency (3× clean disposable state roots, 3 concurrent real Pi Stations each, default route `openai-codex/gpt-6-luna`):**
+
+| Run | Request | Wall | Host peak RSS | Per-Station tree peak RSS (MiB) | Combined tree peak RSS | Outcomes | 3s updates | State root |
+| --- | --- | ---: | ---: | --- | ---: | --- | ---: | --- |
+| 1 | `v07-conc3-r1-1796398211` | 20.6 s | 13.1 MiB | 290.1 / 299.8 / 270.1 (2–3 children, 55–64 FDs) | 860.0 MiB | 3/3 `pulled` | 10 | `/tmp/coffee-shop-v07-conc3-run1-2Rbycv/state` |
+| 2 | `v07-conc3-r2-1796398232` | 18.6 s | 12.5 MiB | 259.3 / 256.4 / 257.0 (1 child, 34 FDs) | 772.7 MiB | 3/3 `pulled` | 9 | `/tmp/coffee-shop-v07-conc3-run2-Un0Uy6/state` |
+| 3 | `v07-conc3-r3-1796398252` | 18.8 s | 12.4 MiB | 263.6 / 262.9 / 260.3 (1 child, 34 FDs) | 786.7 MiB | 3/3 `pulled` | 10 | `/tmp/coffee-shop-v07-conc3-run3-yYbT6l/state` |
+
+**Concurrency decision:** Three concurrent real-Pi Stations stay under ~875 MiB total RSS (~5.8% of 15 GiB WSL2 RAM) with zero failures across 3/3 clean-root runs and responsive host behavior; 3 is the documented safe initial WSL2 concurrency, with `SlotCapacity = 5` retained as the hard host/machine ceiling. The unattributed 16 GB incident did not reproduce under single- or 3-Station real-Pi load.
 
 ### Work
 

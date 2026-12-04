@@ -225,7 +225,9 @@ func TestLedgerRebuildsWaitingAndQuietStationsFromHistory(t *testing.T) {
 		`{"type":"station_report","request_id":"req-1","shot_id":"shot-a","kind":"needs_input","description":"which one?","at":"2026-11-02T12:00:01.000Z"}` + "\n" +
 		`{"type":"session_started","request_id":"req-1","shot_id":"shot-b","at":"2026-11-02T12:00:02.000Z"}` + "\n" +
 		`{"type":"session_started","request_id":"req-1","shot_id":"shot-c","at":"2026-11-02T12:00:03.000Z"}` + "\n" +
-		`{"type":"station_report","request_id":"req-1","shot_id":"shot-c","kind":"pulled","description":"abc1234","at":"2026-11-02T12:00:04.000Z"}` + "\n"
+		`{"type":"station_report","request_id":"req-1","shot_id":"shot-c","kind":"turn_done","description":"first turn","at":"2026-11-02T12:00:04.000Z"}` + "\n" +
+		`{"type":"session_started","request_id":"req-1","shot_id":"shot-d","at":"2026-11-02T12:00:00.000Z"}` + "\n" +
+		`{"type":"station_report","request_id":"req-1","shot_id":"shot-d","kind":"pulled","description":"abc1234","at":"2026-11-02T12:00:01.000Z"}` + "\n"
 	if err := os.WriteFile(filepath.Join(requestDir, "history.ndjson"), []byte(history), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +260,10 @@ func TestLedgerRebuildsWaitingAndQuietStationsFromHistory(t *testing.T) {
 		warned[e.ShotID] = true
 	}
 	if !warned["shot-b"] || !warned["shot-c"] {
-		t.Fatalf("both remaining Stations must warn, got %v", warned)
+		t.Fatalf("both remaining live Stations must warn, got %v", warned)
+	}
+	if warned["shot-d"] {
+		t.Fatalf("terminal pulled Station must not warn after rebuild, got %v", warned)
 	}
 }
 

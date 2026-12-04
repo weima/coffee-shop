@@ -21,6 +21,73 @@ seam_branch_exists :: proc(repo, branch: string) -> bool {
 }
 
 @(test)
+test_prepare_shares_ignored_source_node_modules_with_worktree :: proc(t: ^testing.T) {
+	root, make_err := os.make_directory_temp(TEMP_DIR, "coffee-shop-seam-node-modules-*", context.allocator)
+	testing.expect_value(t, make_err, os.Error(nil))
+	if make_err != nil {
+		return
+	}
+	defer os.remove_all(root)
+	defer delete(root)
+
+	repo := seam_test_repo(t, root)
+	ignore_path, _ := filepath.join({repo, ".gitignore"}, context.temp_allocator)
+	testing.expect_value(t, os.write_entire_file(ignore_path, "node_modules\n"), os.Error(nil))
+	_, commit_ok := exec_reaped({"sh", "-c", `git -C "$1" add .gitignore && git -C "$1" -c user.name=test -c user.email=test@example.com commit -q -m ignore`, "seam-test", repo})
+	testing.expect(t, commit_ok, "commit .gitignore")
+
+	source_modules, _ := filepath.join({repo, "node_modules"}, context.temp_allocator)
+	testing.expect_value(t, os.make_directory_all(source_modules), os.Error(nil))
+	marker, _ := filepath.join({source_modules, "shared-package"}, context.temp_allocator)
+	testing.expect_value(t, os.make_directory_all(marker), os.Error(nil))
+	worktree, _ := filepath.join({root, "stations", "shot"}, context.temp_allocator)
+	testing.expect_value(t, os.make_directory_all(fmt_dir(worktree)), os.Error(nil))
+
+	testing.expect_value(t, prepare_worktree(repo, "cs-host-node-modules", worktree), "")
+	worktree_modules, _ := filepath.join({worktree, "node_modules"}, context.temp_allocator)
+	linked_path, link_err := os.read_link(worktree_modules, context.temp_allocator)
+	testing.expect_value(t, link_err, os.Error(nil))
+	testing.expect_value(t, linked_path, source_modules)
+	shared_marker, _ := filepath.join({worktree_modules, "shared-package"}, context.temp_allocator)
+	testing.expect(t, os.is_directory(shared_marker), "the worktree sees source node_modules contents")
+	status_out, status_ok := exec_reaped({"git", "-C", worktree, "status", "--porcelain"})
+	defer delete(status_out)
+	testing.expect(t, status_ok, "git status in worktree")
+	testing.expect_value(t, strings.trim_space(string(status_out)), "")
+}
+
+@(test)
+test_prepare_skips_unignored_or_missing_node_modules :: proc(t: ^testing.T) {
+	root, make_err := os.make_directory_temp(TEMP_DIR, "coffee-shop-seam-no-node-modules-*", context.allocator)
+	testing.expect_value(t, make_err, os.Error(nil))
+	if make_err != nil {
+		return
+	}
+	defer os.remove_all(root)
+	defer delete(root)
+
+	repo := seam_test_repo(t, root)
+	// A trailing-slash rule ignores directories only, not symlinks.
+	ignore_path, _ := filepath.join({repo, ".gitignore"}, context.temp_allocator)
+	testing.expect_value(t, os.write_entire_file(ignore_path, "node_modules/\n"), os.Error(nil))
+	_, commit_ok := exec_reaped({"sh", "-c", `git -C "$1" add .gitignore && git -C "$1" -c user.name=test -c user.email=test@example.com commit -q -m ignore`, "seam-test", repo})
+	testing.expect(t, commit_ok, "commit .gitignore")
+	source_modules, _ := filepath.join({repo, "node_modules"}, context.temp_allocator)
+	testing.expect_value(t, os.make_directory_all(source_modules), os.Error(nil))
+	worktree, _ := filepath.join({root, "stations", "shot"}, context.temp_allocator)
+	testing.expect_value(t, os.make_directory_all(fmt_dir(worktree)), os.Error(nil))
+
+	testing.expect_value(t, prepare_worktree(repo, "cs-host-unignored-modules", worktree), "")
+	worktree_modules, _ := filepath.join({worktree, "node_modules"}, context.temp_allocator)
+	_, lstat_err := os.lstat(worktree_modules, context.temp_allocator)
+	testing.expect_value(t, lstat_err, os.Error(.Not_Exist))
+	status_out, status_ok := exec_reaped({"git", "-C", worktree, "status", "--porcelain"})
+	defer delete(status_out)
+	testing.expect(t, status_ok, "git status in worktree")
+	testing.expect_value(t, strings.trim_space(string(status_out)), "")
+}
+
+@(test)
 test_prepare_then_release_a_worktree :: proc(t: ^testing.T) {
 	root, make_err := os.make_directory_temp(TEMP_DIR, "coffee-shop-seam-*", context.allocator)
 	testing.expect_value(t, make_err, os.Error(nil))

@@ -107,14 +107,14 @@ runs its Taste and commits only if the Taste passes.
 These are behaviours observed while building and dogfooding Coffee Shop, not future plans.
 
 - **Linux, WSL and macOS.** On WSL, keep `CS_STATE_DIR` on the Linux filesystem, not under `/mnt/c`. Native Windows is not supported.
-- **Five Slots per host, and a machine-wide budget of the same size.** Shots beyond that queue and start as Slots free; there is no timeout.
+- **Five Slots per host, and a machine-wide budget of the same size.** Shots beyond that queue and start as Slots free; queued Shots time out after 10 minutes, starting Shots after 2 minutes, and active Shots after 35 minutes.
 - **Status polls are not model progress.** The Barista receives each live Station's phase and report age every three seconds. `status --stations` still reads host history, not the process table; a Station that has not reported for ten minutes also raises `stale_warning`.
 - **Stations start from the Beans' `HEAD` commit.** Uncommitted changes are invisible to a Station, so commit first.
 - **Nothing is deleted automatically.** Station worktrees, branches and state accumulate until you remove them: `pr` and `cleanup` are the supported path.
 - **Station output is capped.** A Shot's log is bounded and rotated once, so a Station that prints without end keeps only its newest output.
 - **A Pull commits only after its Taste passes.** A Taste that cannot run, or that exits non-zero, reports `taste_failed` and leaves the worktree unchanged.
 - **Blend needs 2 to 20 commits.** A single Pull is fast-forwarded instead; `pr --blend` refuses one commit.
-- **Measurement is partial.** The macOS five-Shot run is recorded in `PLAN.md`; WSL2 and per-Station resource sampling are still open.
+- **WSL2 concurrency guidance.** Three concurrent real-Pi Stations on WSL2 are measured in `PLAN.md` (~256–300 MiB peak RSS per Station tree, ~785–873 MiB combined, ~13 MiB host RSS on a 15 GiB box). Five Slots remain the hard host/machine ceiling.
 
 ## Development
 

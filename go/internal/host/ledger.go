@@ -124,7 +124,7 @@ func (l *progressLedger) report(requestID, shotID, kind string) {
 	case "needs_input":
 		station.phase = phaseNeedsInput
 		station.alerted = false // a new question deserves its own alert
-	case "session_failed", "blended", "blend_failed":
+	case "pulled", "taste_passed", "taste_failed", "incomplete", "agent_exited", "process_gone", "session_failed", "blended", "blend_failed":
 		station.phase = phaseDone
 		station.terminal = true
 	default:
@@ -250,6 +250,10 @@ func (l *progressLedger) rebuild(root string) {
 				if validShotID(event.ShotID) && event.Kind != "" {
 					l.report(requestID, event.ShotID, event.Kind)
 					l.touchAt(requestID, event.ShotID, event.At)
+				}
+			case "session_failed", "cancelled":
+				if validShotID(event.ShotID) {
+					l.finish(requestID, event.ShotID)
 				}
 			}
 		}
