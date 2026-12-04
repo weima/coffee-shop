@@ -15,6 +15,7 @@ Command_Kind :: enum {
 	Prepare,
 	Release,
 	Blend,
+	Tray,
 }
 
 Command :: struct {
@@ -29,6 +30,7 @@ Command :: struct {
 	prompt_file: string,
 	shot_kind: string,
 	taste: string,
+	taste_retries: int,
 	message: string,
 	interactive: bool,
 	codemode: bool,
@@ -105,6 +107,7 @@ Station_Arguments :: struct {
 	prompt_file: string `usage:"File containing the first prompt for the agent."`,
 	kind:        string `usage:"Shot kind: execute (default) or research."`,
 	taste:       string `usage:"Taste command a Pull must pass before it commits."`,
+	taste_retries: int `usage:"Retry a failed Taste up to two times by asking the agent to fix it."`,
 	message:     string `usage:"Commit message for a Pull that passes its Taste."`,
 	interactive: bool `usage:"Keep the Shot open for typed replies after each turn."`,
 	codemode:    string `usage:"true (default) or false: whether an execute Shot gets codemode."`,
@@ -116,6 +119,7 @@ USAGE :: `Coffee Shop - local Pi Workers for isolated repository changes
 Usage:
   coffee-shop status <request-id>
   coffee-shop status --stations
+  coffee-shop tray <request-id>
   coffee-shop log <request-id> <shot-id> [--tail <n> | --cat]
   coffee-shop reply <request-id> <shot-id> <text> [--print]
   coffee-shop pr <run-id> <shot-id> [--branch <name>] [--blend --message <text>]
@@ -206,6 +210,12 @@ parse_args :: proc(args: []string) -> (command: Command, err: string) {
 		}
 
 		return Command{kind = .Status, brew_id = options.request_id}, ""
+	case "tray":
+		options: Request_ID_Arguments
+		if flags.parse(&options, args[1:], .Unix) != nil {
+			return Command{kind = .Help}, "expected exactly one host request ID"
+		}
+		return Command{kind = .Tray, brew_id = options.request_id}, ""
 	case:
 		return Command{kind = .Help}, "unknown command"
 	}
@@ -243,6 +253,12 @@ parse_station_args :: proc(args: []string) -> (command: Command, err: string) {
 	if !valid_shot_kind(options.kind) {
 		return Command{kind = .Help}, "station kind must be execute or research"
 	}
+	if options.taste_retries < 0 || options.taste_retries > 2 {
+		return Command{kind = .Help}, "station taste-retries must be between 0 and 2"
+	}
+	if options.taste_retries > 0 && options.taste == "" {
+		return Command{kind = .Help}, "station taste-retries needs a taste"
+	}
 	if options.taste != "" || options.message != "" {
 		if options.kind != SHOT_KIND_EXECUTE || !valid_shot_taste(options.taste) || !valid_commit_message(options.message) {
 			return Command{kind = .Help}, "station taste needs an execute kind, a taste, and a message"
@@ -251,7 +267,7 @@ parse_station_args :: proc(args: []string) -> (command: Command, err: string) {
 	if options.codemode != "" && options.codemode != "true" && options.codemode != "false" {
 		return Command{kind = .Help}, "station codemode must be true or false"
 	}
-	return Command{kind = .Station, interactive = options.interactive, codemode = options.codemode != "false", watch = options.watch, report_path = options.report, shot_id = options.station, brew_id = options.brew, prompt = options.prompt, prompt_file = options.prompt_file, shot_kind = options.kind, taste = options.taste, message = options.message, agent = args[split+1:]}, ""
+	return Command{kind = .Station, interactive = options.interactive, codemode = options.codemode != "false", watch = options.watch, report_path = options.report, shot_id = options.station, brew_id = options.brew, prompt = options.prompt, prompt_file = options.prompt_file, shot_kind = options.kind, taste = options.taste, taste_retries = options.taste_retries, message = options.message, agent = args[split+1:]}, ""
 }
 
 has_help_flag :: proc(args: []string) -> bool {

@@ -115,6 +115,27 @@ test_resolve_go_host_finds_csd_on_path :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_station_taste_retries_requires_valid_taste_and_range :: proc(t: ^testing.T) {
+	_, without_taste := parse_args({"station", "--report", "/tmp/r.sock", "--station", "shot-a", "--brew", "order-1", "--prompt", "hi", "--taste-retries", "1", "--", "pi"})
+	testing.expect(t, without_taste != "", "retries require a Taste")
+	with_taste, valid := parse_args({"station", "--report", "/tmp/r.sock", "--station", "shot-a", "--brew", "order-1", "--prompt", "hi", "--taste", "true", "--message", "change", "--taste-retries", "2", "--", "pi"})
+	testing.expect_value(t, valid, "")
+	testing.expect_value(t, with_taste.taste_retries, 2)
+	_, too_many := parse_args({"station", "--report", "/tmp/r.sock", "--station", "shot-a", "--brew", "order-1", "--prompt", "hi", "--taste", "true", "--message", "change", "--taste-retries", "3", "--", "pi"})
+	testing.expect(t, too_many != "", "more than two retries must be refused")
+}
+
+@(test)
+test_parse_tray_command :: proc(t: ^testing.T) {
+	parsed, err := parse_args({"tray", "req-42"})
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, parsed.kind, Command_Kind.Tray)
+	testing.expect_value(t, parsed.brew_id, "req-42")
+	_, missing := parse_args({"tray"})
+	testing.expect(t, missing != "", "tray requires a request ID")
+}
+
+@(test)
 test_run_host_go_reports_a_missing_csd_and_exits_one :: proc(t: ^testing.T) {
 	testing.expect(t, run_host_go("", "/nowhere") == 1)
 	testing.expect(t, strings.contains(GO_HOST_MISSING, "CS_CSD"))

@@ -86,11 +86,11 @@ Oreo and Rachel are improvement tracks, not core dependencies: the Coffee Shop w
 
 ## Dispatch requests
 
-Start the Barista with `just barista`. When it proposes a recipe, `coffee_shop_dispatch` displays the repository, Shot kinds, prompt previews, and Taste commands for explicit user approval. The extension sends the existing host JSON-line protocol; it adds no second scheduler and does not merge or integrate results. Host progress and terminal reports appear as Pi notifications; use `coffee-shop status --stations` and `coffee-shop log <request-id> <shot-id>` for durable state and full output.
+Start the Barista with `just barista`. When it proposes a recipe, `coffee_shop_dispatch` displays the repository, Shot kinds, prompt previews, and Taste commands for explicit user approval. Live 3-second progress appears in the Pi footer status, while `needs_input_alert` and terminal outcomes wake the Barista automatically with the durable **Tray** (`coffee-shop tray <request-id>`) when a dispatch finishes. The Barista also exposes `coffee_shop_status`, `coffee_shop_reply`, `coffee_shop_cancel`, and `coffee_shop_tray`. Coffee Shop never merges or integrates results automatically.
 
 The host reads one JSON request per line. A dispatch names the Beans repository and its Shots;
 each Shot carries its own `prompt` (or a `prompt_file`), and may set `model`, `thinking`, `kind`
-(`execute` or `research`), a `taste` with its `message`, and `codemode`. Without a model a
+(`execute` or `research`), a `taste` with its `message`, optional `taste_retries` (`0`–`2` for bounded self-repair on Taste failure), and `codemode`. Without a model a
 Station uses the Station default, which an explicit `model` overrides.
 
 ```json

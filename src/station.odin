@@ -76,6 +76,11 @@ Station_Relay :: struct {
 	one_turn:     bool,
 	agent_closed: bool,
 	cancelled:    bool,
+	taste:         string,
+	taste_retries: int,
+	taste_attempt: int,
+	taste_passed:  bool,
+	taste_failed:  bool,
 	reader_done:  ^bool,
 	// Turn deadline state; all atomic. A turn runs from a prompt to its agent_end.
 	turn_active:      bool,
@@ -279,6 +284,7 @@ Shot_Options :: struct {
 	interactive: bool,
 	codemode:    bool,
 	watch:       string, // shell command whose distinct stdout lines become rachel_verdict reports
+	taste_retries: int,
 }
 
 run_station :: proc(report_path, station_id, brew_id, prompt, prompt_file, shot_kind, taste, message: string, options: Shot_Options, agent: []string) -> int {
@@ -364,6 +370,8 @@ run_station :: proc(report_path, station_id, brew_id, prompt, prompt_file, shot_
 	relay.agent = agent_in_write
 	relay.display = display
 	relay.one_turn = !options.interactive
+	relay.taste = taste
+	relay.taste_retries = options.taste_retries
 	// Set agent's stdin to non-blocking for cancellable write
 	if posix.fcntl(posix.FD(os.fd(agent_in_write)), .SETFL, c.int(posix.O_Flags{.NONBLOCK})) != 0 {
 		write_error("could not set non-blocking mode on agent stdin")
@@ -431,6 +439,9 @@ run_station :: proc(report_path, station_id, brew_id, prompt, prompt_file, shot_
 		thread.destroy(watchdog_thread)
 	}
 	deadline_expired := sync.atomic_load(&relay.deadline_expired)
+	taste_passed := relay.taste_passed
+	taste_failed := relay.taste_failed
+	taste_attempt := relay.taste_attempt
 	state, wait_err := station_reap_agent(process)
 	shutdown_status := station_orderly_shutdown(&relay, reader_thread)
 	station_close_file(&agent_out_read)
@@ -459,11 +470,19 @@ run_station :: proc(report_path, station_id, brew_id, prompt, prompt_file, shot_
 		station_report(&sender, brew_id, station_id, "incomplete", "Execute Shot has no Taste; changes are unverified and remain in the Station worktree")
 		return 1
 	}
+	if taste_failed {
+		station_report(&sender, brew_id, station_id, "taste_failed", "Taste failed after retries; changes remain in the Station worktree")
+		return 1
+	}
+	if taste_passed {
+		return station_pull_passed(&sender, brew_id, station_id, taste, message, base_head, taste_attempt-1)
+	}
 	return station_pull(&sender, brew_id, station_id, taste, message, base_head)
 }
 
-// A Pull commits only after its Taste passes. The Taste's output stays on the
-// Station's stdout; reports carry the outcome, never the output. The Taste runs
+// A Pull commits only after its Taste passes. Without retries, Taste output stays on
+// the Station's stdout; retry mode captures only the bounded failure tail. Reports carry
+// the outcome, never the output. The Taste runs
 // even when the agent committed its own work: a clean tree whose HEAD moved since
 // the Station started is that commit, reported as pulled once the Taste passes.
 station_pull :: proc(sender: ^Activity_Sender, brew_id, station_id, taste, message, base_head: string) -> int {
@@ -482,13 +501,56 @@ station_pull :: proc(sender: ^Activity_Sender, brew_id, station_id, taste, messa
 		return 1
 	}
 	if len(changes) == 0 && base_head != "" && station_head() != base_head {
-		return station_report_pulled(sender, brew_id, station_id, base_head, taste)
+		return station_report_pulled(sender, brew_id, station_id, base_head, taste, 0)
 	}
 	if len(changes) == 0 {
 		station_report(sender, brew_id, station_id, "taste_passed", "Taste passed with no changes")
 		return 0
 	}
-	return station_commit(sender, brew_id, station_id, message, base_head, taste)
+	return station_commit(sender, brew_id, station_id, message, base_head, taste, 0)
+}
+
+station_pull_passed :: proc(sender: ^Activity_Sender, brew_id, station_id, taste, message, base_head: string, retries: int) -> int {
+	state, changes, _, status_err := os.process_exec(os.Process_Desc{command = {"git", "status", "--porcelain"}}, context.temp_allocator)
+	if status_err != nil || !state.success {
+		station_report(sender, brew_id, station_id, "taste_failed", "Taste could not check the changes")
+		return 1
+	}
+	if len(changes) == 0 && base_head != "" && station_head() != base_head {
+		return station_report_pulled(sender, brew_id, station_id, base_head, taste, retries)
+	}
+	if len(changes) == 0 {
+		description := "Taste passed with no changes"
+		if retries > 0 {
+			unit := "retry" if retries == 1 else "retries"
+			description = fmt.tprintf("Taste passed with no changes after %d %s", retries, unit)
+		}
+		station_report(sender, brew_id, station_id, "taste_passed", description)
+		return 0
+	}
+	return station_commit(sender, brew_id, station_id, message, base_head, taste, retries)
+}
+
+station_pull_taste_attempt :: proc(relay: ^Station_Relay, sender: ^Activity_Sender, brew_id, station_id: string) {
+	relay.taste_attempt += 1
+	exit_code, ran, tail := station_run_taste_capture(relay.taste)
+	if ran && exit_code == 0 {
+		relay.taste_passed = true
+		station_relay_close_agent(relay)
+		return
+	}
+	if relay.taste_attempt <= relay.taste_retries {
+		station_report(sender, brew_id, station_id, "taste_retry", fmt.tprintf("Taste attempt %d exited with code %d; retrying (%d/%d)", relay.taste_attempt, exit_code, relay.taste_attempt, relay.taste_retries))
+		prompt := fmt.tprintf("Taste exited with code %d. Fix the failure and run the Taste again.\n\nFailure output (last 4096 bytes):\n%s", exit_code, tail)
+		station_turn_started(relay)
+		if !station_write_prompt_cancellable(relay.agent, prompt, "followUp") {
+			relay.taste_failed = true
+			station_relay_close_agent(relay)
+		}
+		return
+	}
+	relay.taste_failed = true
+	station_relay_close_agent(relay)
 }
 
 // The taste runs through sh in the Station's directory. Its stdin is closed so it
@@ -505,16 +567,54 @@ station_run_taste :: proc(taste: string) -> (exit_code: int, ran: bool) {
 	return state.exit_code, true
 }
 
+station_run_taste_capture :: proc(taste: string) -> (exit_code: int, ran: bool, tail: string) {
+	read_end, write_end, pipe_err := os.pipe()
+	if pipe_err != nil {
+		return 0, false, ""
+	}
+	defer os.close(read_end)
+	process, start_err := os.process_start(os.Process_Desc{command = {"sh", "-c", taste}, stdout = write_end, stderr = write_end})
+	_ = os.close(write_end)
+	if start_err != nil {
+		return 0, false, ""
+	}
+	buffer: [1024]byte
+	ring: [4096]byte
+	count, next := 0, 0
+	for {
+		n, read_err := os.read(read_end, buffer[:])
+		for _, b in buffer[:n] {
+			ring[next] = u8(b)
+			next = (next + 1) % len(ring)
+			if count < len(ring) {
+				count += 1
+			}
+		}
+		if read_err != nil || n == 0 {
+			break
+		}
+	}
+	state, wait_err := process_reap(process)
+	if wait_err != nil {
+		return 0, false, ""
+	}
+	output := make([dynamic]byte, context.temp_allocator)
+	for i in 0..<count {
+		append(&output, ring[(next-count+i+len(ring)) % len(ring)])
+	}
+	return state.exit_code, true, strings.clone(string(output[:]), context.temp_allocator)
+}
+
 // Stages every change and commits it with the Pull's message, using the repository's
 // Git configuration. The report carries the short hash of the new commit.
-station_commit :: proc(sender: ^Activity_Sender, brew_id, station_id, message, base_head, taste: string) -> int {
+station_commit :: proc(sender: ^Activity_Sender, brew_id, station_id, message, base_head, taste: string, retries: int) -> int {
 	add_state, _, _, add_err := os.process_exec(os.Process_Desc{command = {"git", "add", "-A"}}, context.temp_allocator)
 	commit_state, _, _, commit_err := os.process_exec(os.Process_Desc{command = {"git", "commit", "-m", message}}, context.temp_allocator)
 	if add_err != nil || !add_state.success || commit_err != nil || !commit_state.success {
 		station_report(sender, brew_id, station_id, "taste_failed", "commit failed")
 		return 1
 	}
-	return station_report_pulled(sender, brew_id, station_id, base_head, taste)
+	return station_report_pulled(sender, brew_id, station_id, base_head, taste, retries)
 }
 
 // The full HEAD hash in the Station's directory, or empty when Git cannot say.
@@ -528,7 +628,7 @@ station_head :: proc() -> string {
 }
 
 // Reports `pulled` with the short hash of HEAD.
-station_report_pulled :: proc(sender: ^Activity_Sender, brew_id, station_id, base_head, taste: string) -> int {
+station_report_pulled :: proc(sender: ^Activity_Sender, brew_id, station_id, base_head, taste: string, retries: int) -> int {
 	hash_state, hash_stdout, _, hash_err := os.process_exec(os.Process_Desc{command = {"git", "rev-parse", "--short", "HEAD"}}, context.temp_allocator)
 	commit := "unavailable"
 	if hash_err == nil && hash_state.success {
@@ -555,7 +655,12 @@ station_report_pulled :: proc(sender: ^Activity_Sender, brew_id, station_id, bas
 			paths = "none"
 		}
 	}
-	description := fmt.tprintf("Commit: %s\nBranch: %s\nTaste passed (exit 0): %s\nAdditional verification: no additional verification run\nChanged paths:\n%s", commit, branch, taste, paths)
+	taste_result := fmt.tprintf("Taste passed (exit 0): %s", taste)
+	if retries > 0 {
+		unit := "retry" if retries == 1 else "retries"
+		taste_result = fmt.tprintf("Taste passed (exit 0, after %d %s): %s", retries, unit, taste)
+	}
+	description := fmt.tprintf("Commit: %s\nBranch: %s\n%s\nAdditional verification: no additional verification run\nChanged paths:\n%s", commit, branch, taste_result, paths)
 	station_report(sender, brew_id, station_id, "pulled", description)
 	return 0
 }
@@ -712,7 +817,11 @@ station_handle_agent_line :: proc(
 		}
 		station_report(sender, brew_id, station_id, "turn_done", report)
 		if relay.one_turn {
-			station_relay_close_agent(relay)
+			if relay.taste_retries > 0 && relay.taste != "" && !relay.taste_failed && !relay.taste_passed {
+				station_pull_taste_attempt(relay, sender, brew_id, station_id)
+			} else {
+				station_relay_close_agent(relay)
+			}
 		}
 	}
 }
@@ -868,7 +977,9 @@ station_relay_replies :: proc(data: rawptr) {
 			sync.atomic_store(relay.reader_done, true)
 		}
 	}
-	defer station_relay_close_agent(relay)
+	defer if relay.taste_retries == 0 || relay.taste == "" || sync.atomic_load(&relay.cancelled) || sync.atomic_load(&station_cancel_requested) {
+		station_relay_close_agent(relay)
+	}
 
 	line: [dynamic]byte
 	defer delete(line)
