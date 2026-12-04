@@ -104,7 +104,7 @@ history_live_stations :: proc(state_root, request_id: string) -> []Headless_Stat
 			}
 		case "station_report":
 			if index < 0 { continue }
-			if event.kind == "agent_exited" || event.kind == "process_gone" || event.kind == "pulled" || event.kind == "taste_failed" || event.kind == "incomplete" || event.kind == "session_failed" {
+			if event.kind == "agent_exited" || event.kind == "process_gone" || event.kind == "pulled" || event.kind == "taste_passed" || event.kind == "taste_failed" || event.kind == "incomplete" || event.kind == "session_failed" {
 				ordered_remove(&live, index)
 			} else if event.kind == "needs_input" {
 				live[index].phase = event.kind

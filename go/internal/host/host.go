@@ -337,7 +337,7 @@ func (w *writer) emit(e proto.Event) error {
 // historyEvent is the set of events the durable history keeps, matching the Odin host.
 func historyEvent(eventType string) bool {
 	switch eventType {
-	case "dispatch_accepted", "dispatch_queued", "dispatch_dequeued", "session_started", "session_failed", "station_report", "reply_sent", "blended", "blend_failed":
+	case "dispatch_accepted", "dispatch_queued", "dispatch_dequeued", "session_started", "session_failed", "station_report", "stale_warning", "cancelled", "reply_sent", "blended", "blend_failed":
 		return true
 	}
 	return false
