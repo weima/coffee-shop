@@ -8,11 +8,25 @@ import "core:time"
 
 @(test)
 test_headless_no_host_no_log :: proc(t: ^testing.T) {
-	root, _ := os.make_directory_temp("", "cs-headless-", context.temp_allocator)
+	root, _ := os.make_directory_temp("", "cs-headless-", context.allocator)
+	defer delete(root)
 	defer os.remove_all(root)
 	testing.expect(t, !host_is_running(root))
 	// No host: nothing is listed and nothing is invented.
 	testing.expect_value(t, print_stations(root, "", false), 1)
+	// A leftover unlocked host.lock from an exited host must report not running cleanly.
+	host_dir := fmt.tprintf("%s/host", root)
+	_ = os.make_directory_all(host_dir)
+	_ = os.write_entire_file(fmt.tprintf("%s/%s", host_dir, HOST_LOCK_FILE_NAME), "")
+	testing.expect(t, !host_is_running(root))
+	// While a host holds host.lock, host_is_running must report true.
+	lock_file, acquired := host_acquire_lock(host_dir)
+	testing.expect(t, acquired)
+	if acquired {
+		testing.expect(t, host_is_running(root))
+		file_lock_release(lock_file)
+		testing.expect(t, !host_is_running(root))
+	}
 	// A log that does not exist yet has a path but no file.
 	path := station_log_path(root, "req-1", "shot-a")
 	testing.expect(t, strings.has_suffix(path, "/host/req-1/logs/shot-a.log"))
