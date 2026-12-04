@@ -673,9 +673,25 @@ Deliver in order: safe launch before controlled-run changes, then verified-resul
 | Slice | Status | Evidence |
 | --- | --- | --- |
 | Safe launch | In progress | Existing-branch preflight returns a non-destructive recovery message. The WSL2 dash-compatible cancellation fix and sampler-test fixture correction are covered by passing `just test`; `just check` also passes. |
-| Controlled run | Partial | WSL2 synthetic overlap/resource baseline recorded; a WSL-incompatible dev-cancel kill syntax was fixed. Queue/deadline and real-Pi resource behavior remain open. |
-| Verified result | In progress | Pull reports include commit, Taste command/result and changed paths; one-turn execute without Taste reports `incomplete`. The Go race suite and all 137 Odin tests pass, including exact commit/Taste/path report assertions; `odin check src`, `go vet ./...`, and `just build` pass. |
-| WSL2 dogfood | Partial | Synthetic five-Shot baseline recorded above. A real Pi task and its memory profile remain open. |
+| Controlled run | Partial | WSL2 synthetic overlap/resource baseline and a single-Station real-Pi profile are recorded. Queue/deadline behavior and safe concurrency remain open. |
+| Verified result | In progress | Pull reports include commit, Taste command/result and changed paths; one-turn execute without Taste reports `incomplete`. The Go race suite and all 139 Odin tests pass, including exact commit/Taste/path report assertions; `odin check src`, `go vet ./...`, and `just build` pass. |
+| WSL2 dogfood | Partial | Three fresh-root real-Pi runs passed; per-Station profiles are recorded below. Interactive Barista status/reply, recovery and safe-concurrency evidence remain open. |
+
+### WSL2 repeat-run evidence (2026-11-06)
+
+Three real Pi execute Shots ran on WSL2. Each used a freshly built `just host-go` and a new `CS_STATE_DIR`. Each Shot updated only the dispatch-deadline bullet in `README.md`; each report was `pulled`, and `git diff --check` passed. Herdr was on `PATH`, but the Station logs show no Herdr invocation. The branches remain isolated for human review.
+
+The requests used the foreground host protocol, not the interactive Barista extension. UI status/reply, recovery, failure outcomes and safe concurrency remain open.
+
+| Run | Request | Branch / commit | Elapsed | Tree peak RSS | Children / samples | State root |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| 1 | `v07-run-1-1793931954` | `cs-host-v07-run-1-1793931954-deadline-doc` / `613820e` | 34.0 s | 300,843,008 B (287 MiB) | 4 / 19 | `/tmp/coffee-shop-v07-run-1-PzTNBN/state` |
+| 2 | `v07-run-2-1793931993` | `cs-host-v07-run-2-1793931993-deadline-doc` / `9a7e028` | 25.5 s | 272,531,456 B (260 MiB) | 1 / 15 | `/tmp/coffee-shop-v07-run-2-8QVs0Y/state` |
+| 3 | `v07-run-3-1793932022` | `cs-host-v07-run-3-1793932022-deadline-doc` / `0be60dc` | 22.8 s | 272,961,536 B (260 MiB) | 1 / 13 | `/tmp/coffee-shop-v07-run-3-613JGd/state` |
+
+Machine: WSL2 kernel `6.18.54.1-microsoft-standard-WSL2`, 8 CPUs, 20,483,764 kB RAM. The repository is on ext4 at `/home/wema/work/.wt/coffee-shop/v07-dependable-task`.
+
+Three sequential `just test` runs also passed. Each ran `go test -race ./...` and all 139 Odin tests. Three Rachel `verify` runs reported `check ok` and `test ok (139 tests)`; the E2E stage did not run. Full output: `.pi/tasks/01a1a9fb-7073-7259-9c78-5c24ef5c01bc-396168/b7e81c078.output`.
 
 ### Work
 
@@ -687,7 +703,7 @@ Deliver in order: safe launch before controlled-run changes, then verified-resul
 
 ### Acceptance gates
 
-- **WSL2 launch:** From a fresh state root, a real Pi execute Shot starts on WSL2 with Herdr absent, in a worktree created from the expected repository `HEAD`. A missing executable, invalid model route, invalid repository, or branch collision produces an actionable failure before the user is left waiting.
+- **WSL2 launch:** From a fresh state root, a real Pi execute Shot starts on WSL2 in a worktree created from the expected repository `HEAD`, without invoking or depending on Herdr. Herdr may be present on `PATH`. A missing executable, invalid model route, invalid repository, or branch collision produces an actionable failure before the user is left waiting.
 - **One real task:** Complete one scoped change in a real Beans repository through the normal Barista and Coffee Shop path. The Station works only in its isolated worktree; the final report identifies the diff, verification evidence, branch and commit. The Barista can inspect the result and direct a follow-up through `reply` when needed. Human review and integration remain explicit.
 - **Live status:** Each non-terminal Station produces a Barista update every 3 seconds with its phase and age of the last report. Updates stop at terminal state and do not reset stale tracking.
 - **Honest outcomes:** Exercise success, no changes, Taste failure, agent exit, missing/failed verification, cancellation, and a request for human input. Each produces the correct terminal or waiting state; no `turn_done` or lost report is represented as success.
