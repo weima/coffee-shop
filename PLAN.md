@@ -754,9 +754,9 @@ Machine: WSL2 kernel `6.18.58.1-microsoft-standard-WSL2`, 16 CPUs, 15 GiB RAM (9
 | Slice | Status | Evidence |
 | --- | --- | --- |
 | 1. Close the Barista loop | Done | `extensions/barista_state.ts`, `extensions/barista.ts`, `extensions/barista_state_test.ts`: autonomous `pi.sendMessage` follow-up wake on terminal outcomes and `needs_input_alert`, footer-only 3s `setStatus`, and `coffee_shop_status`/`coffee_shop_reply`/`coffee_shop_cancel` tools. Verified by 6 offline tests (`node --test` & `bun test`) + live Pi RPC wake-up proof (`0f35972`, autonomous Turn 2 reported commit with zero user polling). |
-| 2. Bounded Taste-fix loop | Planned | — |
-| 3. The Tray | Planned | — |
-| 4. Real-Git Blend E2E proof | Planned | — |
+| 2. Bounded Taste-fix loop | Done | Dogfooded via Coffee Shop Station (`taste-retries`, `c873bfc`): optional `taste_retries` (0..2) validated in Barista, Go host, and Odin CLI; live retry loop feeds bounded 4 KiB failure tail back as follow-up and emits `taste_retry`; Odin recovery + exhaustion tests and Go dispatch tests pass. |
+| 3. The Tray | Done | Dogfooded via Coffee Shop Station with `taste_retries: 1` (`tray-core`, `3571ab6`): `coffee-shop tray <request-id>` (`src/tray.odin`, `src/tray_test.odin`) rolls up durable history, Taste/retries, usage, peak RSS, and next `pr`/`--blend`/`cleanup` commands; wired into `coffee_shop_tray` and automatic final Barista wake-up. |
+| 4. Real-Git Blend E2E proof | Done | Dogfooded via Coffee Shop Station (`blend-e2e`, `c860548`): `go/internal/host/blend_integration_test.go` compiles real Odin CLI and verifies Go host → real seam → real Git clean 2-Pull Blend and conflict rollback with zero stray branches/worktrees. |
 
 ### Acceptance gates
 
