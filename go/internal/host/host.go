@@ -81,12 +81,6 @@ func Run(ctx context.Context, opts Options) error {
 		defer server.stop()
 	}
 
-	// ready has no request_id in the contract (the Odin host writes only type and
-	// protocol), so it is written as its own shape rather than through proto.Event.
-	if err := w.raw(fmt.Sprintf(`{"type":"ready","protocol":%d,"at":%q}`, Protocol, stamp(now()))); err != nil {
-		return err
-	}
-
 	cli := opts.CLI
 	if len(cli) == 0 {
 		if value := os.Getenv("CS_CLI"); value != "" {
@@ -130,6 +124,13 @@ func Run(ctx context.Context, opts Options) error {
 				}
 			}
 		}()
+	}
+
+	// ready has no request_id in the contract (the Odin host writes only type and
+	// protocol), so it is written as its own shape rather than through proto.Event.
+	// Emit it only after both sockets are listening so callers reacting to ready never race.
+	if err := w.raw(fmt.Sprintf(`{"type":"ready","protocol":%d,"at":%q}`, Protocol, stamp(now()))); err != nil {
+		return err
 	}
 
 	if server != nil {

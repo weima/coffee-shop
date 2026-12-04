@@ -174,6 +174,7 @@ func dispatchHostWithInput(t *testing.T) (root string, out *syncBuilder, input i
 		})
 	}()
 	waitForSocketNoErr(t, state.ActivitySocket(root))
+	waitFor(t, out, `"type":"ready"`)
 	return root, out, writeIn, func() {
 		_ = writeIn.Close()
 		<-done
