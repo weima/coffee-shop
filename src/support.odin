@@ -89,7 +89,11 @@ file_lock_try :: proc(file: ^os.File) -> bool {
 
 // Releases the election lock. Closing the file is what lets a new server start.
 file_lock_release :: proc(file: ^os.File) {
-	file_lock_release(file)
+	when ODIN_OS == .Darwin {
+		_ = darwin_flock(c.int(os.fd(file)), LOCK_UNLOCK)
+	} else {
+		_ = linux.flock(linux.Fd(os.fd(file)), {.UN})
+	}
 	_ = os.close(file)
 }
 
