@@ -69,6 +69,25 @@ prepare_worktree :: proc(repo, branch, dir: string) -> (reason: string) {
 	if create_err := create_git_worktree(repo, branch, dir, context.temp_allocator); create_err != "" {
 		return create_err
 	}
+
+	source_modules, _ := filepath.join({repo, "node_modules"}, context.temp_allocator)
+	if !os.is_directory(source_modules) {
+		return ""
+	}
+	worktree_modules, _ := filepath.join({dir, "node_modules"}, context.temp_allocator)
+	if _, entry_err := os.lstat(worktree_modules, context.temp_allocator); entry_err == nil {
+		return ""
+	} else if entry_err != .Not_Exist {
+		return fmt.tprintf("Station created at %s, but could not inspect its node_modules entry: %s", dir, os.error_string(entry_err))
+	}
+	if link_err := os.symlink(source_modules, worktree_modules); link_err != nil {
+		return fmt.tprintf("Station created at %s, but could not link node_modules to %s: %s", dir, source_modules, os.error_string(link_err))
+	}
+	// Keep the symlink only when Git ignores the symlink itself (patterns like node_modules/ only
+	// match directories, which would leave ?? node_modules in git status and be staged by git add -A).
+	if _, _, ignored := blend_git(dir, "check-ignore", "-q", "node_modules"); !ignored {
+		_ = os.remove(worktree_modules)
+	}
 	return ""
 }
 
