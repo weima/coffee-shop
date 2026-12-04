@@ -1,28 +1,32 @@
 // The Pi-facing Barista bridge. It starts the foreground Go host on demand,
-// sends explicit dispatch requests over stdin, and relays host events to Pi.
+// sends explicit dispatch/cancel/reply requests, keeps live progress in the
+// footer UI, and wakes the Barista on needs_input_alert and terminal outcomes.
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+	BaristaTracker,
+	validateId,
+	validateReplyMessage,
+	type HostEvent,
+} from "./barista_state.ts";
+
+const execFileAsync = promisify(execFile);
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const CS_BIN = join(ROOT, "coffee-shop");
+const STATUS_KEY = "coffee-shop";
 const MAX_LINE_BYTES = 1 << 20;
 const HOST_READY_TIMEOUT_MS = 60_000;
 const DISPATCH_TIMEOUT_MS = 30_000;
-const TERMINAL_REPORTS = new Set(["pulled", "taste_failed", "incomplete", "session_failed"]);
-
-interface HostEvent {
-	type?: string;
-	request_id?: string;
-	shot_id?: string;
-	kind?: string;
-	description?: string;
-	reason?: string;
-}
+const CLI_TIMEOUT_MS = 10_000;
 
 interface PendingDispatch {
 	resolve: () => void;
@@ -44,6 +48,21 @@ const DispatchSchema = Type.Object({
 	shots: Type.Array(ShotSchema, { minItems: 1 }),
 }, { additionalProperties: false });
 
+const StatusSchema = Type.Object({
+	request_id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+}, { additionalProperties: false });
+
+const ReplySchema = Type.Object({
+	request_id: Type.String({ minLength: 1, maxLength: 64 }),
+	shot_id: Type.String({ minLength: 1, maxLength: 64 }),
+	message: Type.String({ minLength: 1, maxLength: 4096 }),
+}, { additionalProperties: false });
+
+const CancelSchema = Type.Object({
+	request_id: Type.String({ minLength: 1, maxLength: 64 }),
+	shot_id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+}, { additionalProperties: false });
+
 export default function coffeeShopBarista(pi: ExtensionAPI): void {
 	let context: ExtensionContext | undefined;
 	let child: ChildProcess | undefined;
@@ -52,9 +71,25 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 	let readyReject: ((error: Error) => void) | undefined;
 	let hostReady = false;
 	const pending = new Map<string, PendingDispatch>();
+	const tracker = new BaristaTracker();
 
 	function notify(message: string, type: "info" | "warning" | "error" = "info"): void {
 		if (context?.hasUI) context.ui.notify(`[coffee-shop] ${message}`, type);
+	}
+
+	function setFooter(text: string | undefined): void {
+		if (context?.hasUI) context.ui.setStatus(STATUS_KEY, text);
+	}
+
+	function wakeBarista(content: string, details: Record<string, unknown>): void {
+		try {
+			pi.sendMessage(
+				{ customType: "coffee-shop", content, display: true, details },
+				{ triggerTurn: true, deliverAs: "followUp" },
+			);
+		} catch (error) {
+			notify(`could not wake Barista: ${asError(error).message}`, "warning");
+		}
 	}
 
 	function writeLine(message: unknown): void {
@@ -90,25 +125,10 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 			return;
 		}
 
-		if (event.type === "session_started") {
-			notify(`${requestId}/${event.shot_id}: Station started`);
-		} else if (event.type === "session_failed") {
-			notify(`${requestId}/${event.shot_id}: could not start — ${event.reason ?? "unknown reason"}`, "error");
-		} else if (event.type === "station_report") {
-			const terminal = TERMINAL_REPORTS.has(event.kind ?? "");
-			const severity = event.kind === "taste_failed" || event.kind === "incomplete" || event.kind === "session_failed" ? "warning" : "info";
-			notify(`${requestId}/${event.shot_id}: ${event.kind ?? "report"}${terminal ? " (finished)" : ""}${event.description ? ` — ${event.description}` : ""}`, severity);
-		} else if (event.type === "station_update") {
-			const phase = event.kind === "running" ? "active" : (event.kind ?? "active");
-			notify(`${requestId}/${event.shot_id}: ${phase} — ${event.description ?? "still running"}`);
-		} else if (event.type === "needs_input_alert") {
-			notify(`${requestId}/${event.shot_id}: needs input — reply with coffee-shop reply ${requestId} ${event.shot_id} "<answer>"`, "warning");
-		} else if (event.type === "cancelled") {
-			const target = event.shot_id ? `${requestId}/${event.shot_id}` : requestId;
-			notify(`${target}: cancelled${event.reason ? ` — ${event.reason}` : ""}`, "warning");
-		} else if (event.type === "warning" || event.type === "stale_warning") {
-			notify(`${requestId}/${event.shot_id ?? ""}: ${event.reason ?? event.type}`, "warning");
-		}
+		const reaction = tracker.handleEvent(event);
+		if (reaction.updateFooter) setFooter(reaction.footer);
+		if (reaction.notify) notify(reaction.notify.message, reaction.notify.severity);
+		if (reaction.wake) wakeBarista(reaction.wake.content, reaction.wake.details);
 	}
 
 	function ensureHost(): Promise<void> {
@@ -147,6 +167,7 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 					ready = undefined;
 					hostReady = false;
 				}
+				setFooter(undefined);
 			});
 		} catch (error) {
 			readyReject?.(asError(error));
@@ -190,6 +211,7 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 		if (child === running) child = undefined;
 		ready = undefined;
 		hostReady = false;
+		setFooter(undefined);
 	}
 
 	pi.on("session_start", (_event, ctx) => { context = ctx; });
@@ -198,7 +220,7 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "coffee_shop_dispatch",
 		label: "Dispatch Coffee Shop Shots",
-		description: "Send an explicit, user-approved recipe to the Coffee Shop host. The Barista plans the Shots; Coffee Shop only runs them in isolated worktrees.",
+		description: "Send an explicit, user-approved recipe to the Coffee Shop host. The Barista plans the Shots; Coffee Shop runs them in isolated worktrees and wakes the Barista when a Shot needs input or finishes.",
 		parameters: DispatchSchema,
 		executionMode: "sequential",
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
@@ -237,6 +259,8 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 			try {
 				await ensureHost();
 				if (signal?.aborted) return toolError("Dispatch cancelled before it was sent.");
+				tracker.registerDispatch(requestId, params.repo, params.shots);
+				setFooter(tracker.footerText());
 				const accepted = new Promise<void>((resolve, reject) => pending.set(requestId, { resolve, reject }));
 				const cancel = () => {
 					try { writeLine({ type: "cancel", request_id: requestId }); } catch { /* host already exited */ }
@@ -246,13 +270,113 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 				try {
 					writeLine(request);
 					await withTimeout(accepted, DISPATCH_TIMEOUT_MS, "host did not acknowledge the dispatch");
+				} catch (error) {
+					tracker.dispatches.delete(requestId);
+					setFooter(tracker.footerText());
+					throw error;
 				} finally {
 					signal?.removeEventListener("abort", cancel);
 					pending.delete(requestId);
 				}
 				return {
-					content: [{ type: "text", text: `Accepted ${params.shots.length} Shot(s) as ${requestId}. Use Coffee Shop status/log to inspect progress; host reports also appear as Pi notifications.` }],
+					content: [{ type: "text", text: `Accepted ${params.shots.length} Shot(s) as ${requestId}. Live progress appears in the footer; I will be woken automatically when a Shot needs input or finishes.` }],
 					details: { request_id: requestId, shots: params.shots.map((shot) => shot.id) },
+				};
+			} catch (error) {
+				return toolError(asError(error).message);
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "coffee_shop_status",
+		label: "Coffee Shop Status",
+		description: "Inspect tracked Coffee Shop dispatches and live Stations from the host.",
+		parameters: StatusSchema,
+		async execute(_toolCallId, params) {
+			if (params.request_id) {
+				const err = validateId(params.request_id, "request_id");
+				if (err) return toolError(err);
+			}
+			const sections = [tracker.formatStatus(params.request_id)];
+			if (existsSync(CS_BIN)) {
+				const cliArgs = params.request_id ? ["status", params.request_id] : ["status", "--stations"];
+				try {
+					const { stdout } = await execFileAsync(CS_BIN, cliArgs, { cwd: ROOT, timeout: CLI_TIMEOUT_MS });
+					const trimmed = stdout.trim();
+					if (trimmed) sections.push(`Host CLI (${cliArgs.join(" ")}):\n${trimmed}`);
+				} catch (error) {
+					const stderr = (error as { stderr?: string }).stderr?.trim();
+					if (stderr) sections.push(`Host CLI (${cliArgs.join(" ")}): ${stderr}`);
+				}
+			}
+			return {
+				content: [{ type: "text", text: sections.join("\n\n") }],
+				details: { request_id: params.request_id ?? null, host_running: hostReady },
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "coffee_shop_reply",
+		label: "Reply to Coffee Shop Station",
+		description: "Send a single-line answer to a waiting Coffee Shop Station.",
+		parameters: ReplySchema,
+		executionMode: "sequential",
+		async execute(_toolCallId, params) {
+			const reqErr = validateId(params.request_id, "request_id");
+			if (reqErr) return toolError(reqErr);
+			const shotErr = validateId(params.shot_id, "shot_id");
+			if (shotErr) return toolError(shotErr);
+			const msgErr = validateReplyMessage(params.message);
+			if (msgErr) return toolError(msgErr);
+			if (!existsSync(CS_BIN)) return toolError("Coffee Shop binary is not built yet; dispatch or run `just build` first.");
+
+			try {
+				await execFileAsync(CS_BIN, ["reply", params.request_id, params.shot_id, params.message.trim()], {
+					cwd: ROOT,
+					timeout: CLI_TIMEOUT_MS,
+				});
+				const shot = tracker.dispatches.get(params.request_id)?.shots.get(params.shot_id);
+				if (shot && !shot.terminal) {
+					shot.phase = "active";
+					shot.question = undefined;
+					setFooter(tracker.footerText());
+				}
+				return {
+					content: [{ type: "text", text: `Sent reply to ${params.request_id}/${params.shot_id}.` }],
+					details: { request_id: params.request_id, shot_id: params.shot_id },
+				};
+			} catch (error) {
+				const errObj = error as { stderr?: string; stdout?: string; message?: string };
+				const detail = errObj.stderr?.trim() || errObj.stdout?.trim() || errObj.message || "reply failed";
+				return toolError(detail);
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "coffee_shop_cancel",
+		label: "Cancel Coffee Shop Shot",
+		description: "Cancel one running Coffee Shop Shot or all running Shots in a Dispatch.",
+		parameters: CancelSchema,
+		executionMode: "sequential",
+		async execute(_toolCallId, params) {
+			const reqErr = validateId(params.request_id, "request_id");
+			if (reqErr) return toolError(reqErr);
+			if (params.shot_id) {
+				const shotErr = validateId(params.shot_id, "shot_id");
+				if (shotErr) return toolError(shotErr);
+			}
+			if (!child?.stdin?.writable) return toolError("No foreground Coffee Shop host is running in this session.");
+			try {
+				const payload: Record<string, string> = { type: "cancel", request_id: params.request_id };
+				if (params.shot_id) payload.shot_id = params.shot_id;
+				writeLine(payload);
+				const target = params.shot_id ? `${params.request_id}/${params.shot_id}` : params.request_id;
+				return {
+					content: [{ type: "text", text: `Requested cancel for ${target}.` }],
+					details: { request_id: params.request_id, shot_id: params.shot_id ?? null },
 				};
 			} catch (error) {
 				return toolError(asError(error).message);
@@ -262,7 +386,7 @@ export default function coffeeShopBarista(pi: ExtensionAPI): void {
 }
 
 function toolError(message: string) {
-	return { content: [{ type: "text" as const, text: `Coffee Shop dispatch failed: ${message}` }], details: { error: message } };
+	return { content: [{ type: "text" as const, text: `Coffee Shop failed: ${message}` }], details: { error: message } };
 }
 
 function asError(error: unknown): Error {
